@@ -93,11 +93,19 @@ def extract_garment_mask(
     """
     h, w, _ = reference_rgb.shape
     if mask_path is not None:
-        with Image.open(mask_path) as m_img:
-            m_arr = np.asarray(m_img.convert("L").resize((w, h), Image.Resampling.NEAREST))
+        if not mask_path.is_file():
+            raise FileNotFoundError(f"Supplied garment mask not found: {mask_path}")
+        try:
+            with Image.open(mask_path) as m_img:
+                m_arr = np.asarray(
+                    m_img.convert("L").resize((w, h), Image.Resampling.NEAREST)
+                )
+        except OSError as exc:
+            raise ValueError(f"Unable to read supplied garment mask {mask_path}: {exc}") from exc
         mask = m_arr > 127
-        if np.any(mask):
-            return mask
+        if not np.any(mask):
+            raise ValueError(f"Supplied garment mask is empty: {mask_path}")
+        return mask
 
     lab = cv2.cvtColor(reference_rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
     patch = max(4, min(h, w) // 16)
@@ -366,6 +374,10 @@ def evaluate_asset(
         workflow_name=workflow_name,
         reference_image_path=str(reference_image_path),
         generated_asset_path=str(generated_asset_path),
+        garment_mask_path=str(mask_path) if mask_path is not None else None,
+        garment_mask_source=(
+            "provided_segmentation" if mask_path is not None else "heuristic_fallback"
+        ),
         decision=decision,
         reasons=reasons,
         metrics=metrics,
