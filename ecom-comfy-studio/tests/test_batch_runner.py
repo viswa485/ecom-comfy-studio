@@ -28,6 +28,9 @@ def test_batch_runner_cli_mock_end_to_end(repo_root: Path, tmp_path: Path) -> No
             "--output-dir",
             str(output_dir),
             "--mock",
+            "--require-consent",
+            "--consent-registry",
+            str(repo_root / "data" / "consent_registry.demo.json"),
             "--lighting",
             "golden_hour",
             "--seed",
@@ -106,6 +109,8 @@ def test_batch_runner_dry_run_validates_without_writing_outputs(
             str(output_dir),
             "--dry-run",
             "--require-consent",
+            "--consent-registry",
+            str(repo_root / "data" / "consent_registry.demo.json"),
         ],
     )
     assert result.exit_code == 0, result.output
