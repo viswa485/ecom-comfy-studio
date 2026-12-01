@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from PIL import Image
 from pydantic import BaseModel, Field
 from rich.console import Console
 from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
@@ -207,6 +208,15 @@ def validate_batch_inputs(
                 mask = load_binary_mask(mask_path)
                 if not mask.any():
                     invalid_masks.append(f"{item.sku_id} ({mask_path}: empty mask)")
+                    continue
+                if item.studio_image_path.is_file():
+                    with Image.open(item.studio_image_path) as source_image:
+                        expected_shape = (source_image.height, source_image.width)
+                    if mask.shape != expected_shape:
+                        invalid_masks.append(
+                            f"{item.sku_id} ({mask_path}: dimensions {mask.shape} "
+                            f"do not match source image {expected_shape})"
+                        )
             except (OSError, ValueError) as exc:
                 invalid_masks.append(f"{item.sku_id} ({mask_path}: {exc})")
         if invalid_masks:
