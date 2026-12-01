@@ -1,0 +1,54 @@
+{
+  "1": {
+    "inputs": {
+      "image": "input-placeholder"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Segmentation benchmark input",
+      "ecom_param": "input_image"
+    }
+  },
+  "2": {
+    "inputs": {
+      "images": ["1", 0],
+      "coat": true,
+      "jacket": true,
+      "cardigan": true,
+      "vest": true,
+      "sweater": true,
+      "shirt, blouse": true,
+      "top, t-shirt, sweatshirt": true,
+      "dress": true,
+      "jumpsuit": true,
+      "cape": true,
+      "pants": true,
+      "shorts": true,
+      "skirt": true,
+      "tights, stockings": true,
+      "sock": true,
+      "shoe": true,
+      "process_res": 1024,
+      "mask_blur": 0,
+      "mask_offset": 0,
+      "invert_output": false,
+      "unload_model": true,
+      "background": "Alpha"
+    },
+    "class_type": "FashionSegmentClothing",
+    "_meta": {
+      "title": "SegFormer fashion segmentation"
+    }
+  },
+  "3": {
+    "inputs": {
+      "images": ["2", 2],
+      "filename_prefix": "ecom_segmentation_fashion"
+    },
+    "class_type": "SaveImage",
+    "_meta": {
+      "title": "Save fashion mask preview",
+      "ecom_param": "output_asset"
+    }
+  }
+}
