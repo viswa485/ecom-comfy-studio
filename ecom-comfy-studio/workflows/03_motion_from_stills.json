@@ -1,298 +1,55 @@
 {
   "1": {
-    "class_type": "CheckpointLoaderSimple",
-    "inputs": {
-      "ckpt_name": "sd_xl_base_1.0.safetensors"
-    },
-    "_meta": {
-      "title": "Load Motion Diffusion Base Checkpoint"
-    }
-  },
-  "2": {
     "class_type": "LoadImage",
     "inputs": {
       "image": "studio_garment.png",
       "upload": "image"
     },
     "_meta": {
-      "title": "Load Hero Still Garment Frame",
+      "title": "Load Approved Studio Hero Still",
       "ecom_param": "input_image"
     }
   },
+  "2": {
+    "class_type": "EcomCameraMotion",
+    "inputs": {
+      "image": [
+        "1",
+        0
+      ],
+      "frame_count": 48,
+      "zoom_start": 1,
+      "zoom_end": 1.1,
+      "pan_x_start": -0.01,
+      "pan_x_end": 0.01,
+      "pan_y_start": 0,
+      "pan_y_end": -0.01,
+      "easing": "ease_in_out"
+    },
+    "_meta": {
+      "title": "Generate Deterministic Product Camera Motion"
+    }
+  },
   "3": {
-    "class_type": "BiRefNetSegmentation",
-    "inputs": {
-      "image": [
-        "2",
-        0
-      ],
-      "model": "BiRefNet-general",
-      "refine_foreground": true
-    },
-    "_meta": {
-      "title": "Stage 1: Segment Hero Garment for Motion Stability"
-    }
-  },
-  "4": {
-    "class_type": "CLIPTextEncode",
-    "inputs": {
-      "text": [
-        "18",
-        0
-      ],
-      "clip": [
-        "1",
-        1
-      ]
-    },
-    "_meta": {
-      "title": "Stage 2: Motion Positive Prompt",
-      "ecom_param": "prompt"
-    }
-  },
-  "5": {
-    "class_type": "CLIPTextEncode",
-    "inputs": {
-      "text": "flickering texture, morphing garment color, warped zippers or logos, jittery motion, frame tearing",
-      "clip": [
-        "1",
-        1
-      ]
-    },
-    "_meta": {
-      "title": "Stage 2: Motion Negative Prompt",
-      "ecom_param": "negative_prompt"
-    }
-  },
-  "6": {
-    "class_type": "ICLightRelightConditioning",
-    "inputs": {
-      "positive": [
-        "4",
-        0
-      ],
-      "negative": [
-        "5",
-        0
-      ],
-      "vae": [
-        "1",
-        2
-      ],
-      "foreground_image": [
-        "3",
-        0
-      ],
-      "foreground_mask": [
-        "3",
-        1
-      ],
-      "lighting_preset": "studio_softbox",
-      "color_temperature_k": 5600,
-      "intensity": 1,
-      "light_direction": "front_45_left"
-    },
-    "_meta": {
-      "title": "Stage 2: Temporal Relighting Conditioning",
-      "ecom_param": "lighting_preset"
-    }
-  },
-  "7": {
-    "class_type": "ADE_LoadAnimateDiffModel",
-    "inputs": {
-      "model_name": "mm_sdxl_v10_beta.ckpt"
-    },
-    "_meta": {
-      "title": "Stage 3: Load AnimateDiff Motion Module"
-    }
-  },
-  "8": {
-    "class_type": "ADE_ApplyAnimateDiffModelSimple",
-    "inputs": {
-      "model": [
-        "1",
-        0
-      ],
-      "motion_model": [
-        "7",
-        0
-      ],
-      "motion_scale": 0.75
-    },
-    "_meta": {
-      "title": "Stage 3: Attach Temporal Motion Adapter"
-    }
-  },
-  "9": {
-    "class_type": "DepthAnythingPreprocessor",
-    "inputs": {
-      "image": [
-        "2",
-        0
-      ],
-      "resolution": 768
-    },
-    "_meta": {
-      "title": "Stage 3: Extract Garment Depth Map"
-    }
-  },
-  "10": {
-    "class_type": "ControlNetLoader",
-    "inputs": {
-      "control_net_name": "controlnet-depth-sdxl-1.0.safetensors"
-    },
-    "_meta": {
-      "title": "Stage 3: Load Depth ControlNet"
-    }
-  },
-  "11": {
-    "class_type": "ControlNetApplyAdvanced",
-    "inputs": {
-      "positive": [
-        "6",
-        0
-      ],
-      "negative": [
-        "6",
-        1
-      ],
-      "control_net": [
-        "10",
-        0
-      ],
-      "image": [
-        "9",
-        0
-      ],
-      "strength": 0.82,
-      "start_percent": 0,
-      "end_percent": 0.8
-    },
-    "_meta": {
-      "title": "Stage 3: Anchor 3D Garment Volume Across Frames"
-    }
-  },
-  "12": {
-    "class_type": "VAEEncode",
-    "inputs": {
-      "pixels": [
-        "2",
-        0
-      ],
-      "vae": [
-        "1",
-        2
-      ]
-    },
-    "_meta": {
-      "title": "Stage 3: Encode Reference Keyframe Latent"
-    }
-  },
-  "13": {
-    "class_type": "RepeatLatentBatch",
-    "inputs": {
-      "samples": [
-        "12",
-        0
-      ],
-      "amount": 16
-    },
-    "_meta": {
-      "title": "Stage 3: Expand Latent Batch to 16 Frames"
-    }
-  },
-  "14": {
-    "class_type": "KSampler",
-    "inputs": {
-      "model": [
-        "8",
-        0
-      ],
-      "positive": [
-        "11",
-        0
-      ],
-      "negative": [
-        "11",
-        1
-      ],
-      "latent_image": [
-        "13",
-        0
-      ],
-      "seed": 42,
-      "steps": 24,
-      "cfg": 6,
-      "sampler_name": "dpmpp_2m",
-      "scheduler": "karras",
-      "denoise": 0.55
-    },
-    "_meta": {
-      "title": "Stage 3: Sample Coherent 16-Frame Video Sequence",
-      "ecom_param": "seed"
-    }
-  },
-  "15": {
-    "class_type": "VAEDecode",
-    "inputs": {
-      "samples": [
-        "14",
-        0
-      ],
-      "vae": [
-        "1",
-        2
-      ]
-    },
-    "_meta": {
-      "title": "Stage 4: Decode Video Frame Sequence"
-    }
-  },
-  "16": {
-    "class_type": "RIFE_VFI",
-    "inputs": {
-      "frames": [
-        "15",
-        0
-      ],
-      "ckpt_name": "rife49.pth",
-      "multiplier": 2
-    },
-    "_meta": {
-      "title": "Stage 4: 2x Temporal Frame Interpolation"
-    }
-  },
-  "17": {
     "class_type": "VHS_VideoCombine",
     "inputs": {
       "images": [
-        "16",
+        "2",
         0
       ],
-      "frame_rate": 16,
+      "frame_rate": 24,
       "loop_count": 0,
       "filename_prefix": "motion_from_stills",
-      "format": "image/webp",
+      "format": "video/h264-mp4",
       "pingpong": false,
-      "save_output": true
+      "save_output": true,
+      "pix_fmt": "yuv420p",
+      "crf": 18,
+      "save_metadata": true
     },
     "_meta": {
-      "title": "Stage 4: Export Product Motion Clip",
+      "title": "Export Product Page Motion Clip",
       "ecom_param": "output_asset"
-    }
-  },
-  "18": {
-    "inputs": {
-      "brand_name": "Ecom Studio Demo",
-      "campaign_brief": "{{CAMPAIGN_BRIEF}}, {{LIGHTING_PROMPT}}",
-      "visual_tone": "subtle studio-wind fabric micro-motion, smooth restrained camera push-in, premium product-page motion",
-      "brand_colors": "keep garment color and texture stable across every frame",
-      "hard_constraints": "no garment morphing, flicker, logo warping, zipper deformation, frame tearing or uncontrolled camera movement"
-    },
-    "class_type": "EcomBrandPrompt",
-    "_meta": {
-      "title": "Ecom Studio: Brand Prompt Composer",
-      "ecom_param": "brand_prompt"
     }
   }
 }
