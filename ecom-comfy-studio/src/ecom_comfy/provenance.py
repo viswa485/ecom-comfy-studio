@@ -292,7 +292,12 @@ def record_human_review(
     return ProvenanceManifest.model_validate(payload)
 
 
-def verify_human_approval(manifest_path: Path, *, signing_key: bytes) -> bool:
+def verify_human_approval(
+    manifest_path: Path,
+    *,
+    signing_key: bytes,
+    reviewer_id: str | None = None,
+) -> bool:
     """Verify reviewer signature, release gates, and that the approved output is unchanged."""
     if len(signing_key) < 32:
         raise ValueError("Review signing key must contain at least 32 bytes")
@@ -303,6 +308,7 @@ def verify_human_approval(manifest_path: Path, *, signing_key: bytes) -> bool:
         if (
             record is None
             or record.decision != "approve"
+            or (reviewer_id is not None and record.reviewer_id != reviewer_id)
             or not manifest.human_approved
             or not manifest.release_eligible
             or not manifest.consent_verified
