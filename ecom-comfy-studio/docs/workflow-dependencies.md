@@ -23,7 +23,7 @@ The two still-image graphs use `EcomBrandPrompt`; the motion graph uses `EcomCam
 
 | Referenced class type | Workflow | Candidate pack / note |
 | --- | --- | --- |
-| `BiRefNet_Hugo` | Campaign relocation | Legacy candidate class name in this workflow is still unverified; the new benchmark workflows use the upstream-verified `BiRefNetRMBG` class instead |
+| `BiRefNetRMBG` | Campaign relocation + benchmark | Upstream-verified node class and input contract from ComfyUI-RMBG; outputs the garment/foreground mask used by downstream nodes |
 | `CannyEdgePreprocessor`, `OpenposePreprocessor` | Campaign, avatar | [comfyui_controlnet_aux](https://github.com/Fannovel16/comfyui_controlnet_aux) |
 | `IPAdapterModelLoader`, `IPAdapterAdvanced` | Avatar lookbook | [ComfyUI_IPAdapter_plus](https://github.com/cubiq/ComfyUI_IPAdapter_plus) — maintenance-only upstream; pin a known working commit or replace this dependency before relying on the avatar graph |
 | `VHS_VideoCombine` | Motion from stills | [ComfyUI-VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite) |
@@ -40,7 +40,7 @@ Other graph classes are expected to come from ComfyUI core. Verify the exact nod
 | `controlnet-openpose-sdxl-1.0.safetensors` | Avatar lookbook | SDXL OpenPose ControlNet |
 | `ip-adapter-plus_sdxl_vit-h.safetensors` | Avatar lookbook | SDXL IP-Adapter Plus |
 | `4x-UltraSharp.pth` | Campaign and avatar | Upscale model |
-| `ZhengPeng7/BiRefNet` | Campaign relocation | BiRefNet model identifier used by the segmentation node |
+| `1038lab/BiRefNet` (`BiRefNet-general`) | Campaign relocation + benchmark | BiRefNet model repository used by the upstream `BiRefNetRMBG` adapter |\n| `1038lab/segformer_clothes` | Segmentation benchmark | SegFormer clothing parser loaded by `ClothesSegment` |\n| `1038lab/segformer_fashion` | Segmentation benchmark | SegFormer fashion parser loaded by `FashionSegmentClothing` |
 
 These weights are not bundled. Place each file in the folder expected by its node pack, verify its source/license and record its SHA-256 hash in the deployment model manifest.
 
