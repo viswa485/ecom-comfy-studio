@@ -1,6 +1,6 @@
 # Ecom Studio ComfyUI Custom Nodes
 
-This package implements four portfolio-specific ComfyUI nodes using the standard
+This package implements five portfolio-specific ComfyUI nodes using the standard
 V1 `INPUT_TYPES`, `RETURN_TYPES`, `FUNCTION`, and `NODE_CLASS_MAPPINGS`
 contract. The implementations use only the Python standard library and are
 unit-testable without starting ComfyUI.
