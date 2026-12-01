@@ -51,6 +51,7 @@ class HumanApprovalRecord(BaseModel):
     reason: str = Field(min_length=1)
     asset_id: str
     output_asset_sha256: str
+    manifest_sha256: str
     reviewed_at: str
     signature_algorithm: Literal["HMAC-SHA256"] = "HMAC-SHA256"
     signature: str
@@ -213,6 +214,26 @@ def _manifest_asset_path(manifest_path: Path, manifest: ProvenanceManifest) -> P
     return asset_path
 
 
+def _review_evidence_sha256(payload: dict[str, Any]) -> str:
+    """Hash immutable provenance fields while excluding mutable review status/history."""
+    excluded = {
+        "approval_record",
+        "approval_history",
+        "human_approved",
+        "release_eligible",
+        "release_status",
+        "release_reason",
+    }
+    evidence = {key: value for key, value in payload.items() if key not in excluded}
+    canonical = json.dumps(
+        evidence,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode()
+    return hashlib.sha256(canonical).hexdigest()
+
+
 def record_human_review(
     manifest_path: Path,
     *,
@@ -258,6 +279,7 @@ def record_human_review(
         reason=review_reason,
         asset_id=manifest.asset_id,
         output_asset_sha256=actual_output_hash,
+        manifest_sha256=_review_evidence_sha256(payload),
         reviewed_at=timestamp,
         signature="pending",
     )
@@ -315,6 +337,7 @@ def verify_human_approval(
             or manifest.qa_metrics.decision.value != "PASS"
             or record.asset_id != manifest.asset_id
             or record.output_asset_sha256 != manifest.output_asset_sha256
+            or record.manifest_sha256 != _review_evidence_sha256(payload)
             or not manifest.approval_history
             or manifest.approval_history[-1] != record
         ):
