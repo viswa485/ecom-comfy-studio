@@ -48,7 +48,7 @@ def test_qa_gate_pass_on_faithful_output(
     assert loaded["decision"] == "PASS"
 
 
-def test_qa_gate_retry_on_low_resolution_or_moderate_ssim_drop(
+def test_qa_gate_escalates_low_resolution_with_severe_sharpness_loss(
     sample_studio_image: Path,
     tmp_path: Path,
 ) -> None:
@@ -64,7 +64,9 @@ def test_qa_gate_retry_on_low_resolution_or_moderate_ssim_drop(
         reference_image_path=sample_studio_image,
         generated_asset_path=low_res_path,
     )
-    assert report.decision == QADecision.RETRY
+    # The low-res render also loses significant sharpness, so the conservative gate
+    # escalates it for human review rather than automatically retrying it.
+    assert report.decision == QADecision.HUMAN_REVIEW
     assert report.metrics.resolution_ok is False
     assert any("resolution" in r.lower() for r in report.reasons)
 
