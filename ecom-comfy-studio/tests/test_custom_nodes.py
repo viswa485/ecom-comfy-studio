@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import numpy as np
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -96,4 +97,41 @@ def test_node_mappings_expose_four_comfyui_nodes() -> None:
         "EcomSKUValidator",
         "EcomConsentRegistryGate",
         "EcomAssetReleaseGate",
+        "EcomCameraMotion",
     }
+
+
+def test_camera_motion_creates_a_deterministic_frame_sequence() -> None:
+    image = np.zeros((48, 64, 3), dtype=np.float32)
+    image[12:36, 20:44, :] = 1.0
+    frames = nodes.render_camera_motion(
+        image,
+        frame_count=5,
+        zoom_start=1.0,
+        zoom_end=1.12,
+        pan_x_start=-0.01,
+        pan_x_end=0.01,
+        pan_y_start=0.0,
+        pan_y_end=-0.01,
+        easing="ease_in_out",
+    )
+    assert frames.shape == (5, 48, 64, 3)
+    assert np.array_equal(frames[0], image)
+    assert not np.array_equal(frames[-1], image)
+
+
+def test_camera_motion_rejects_unsafe_frame_counts() -> None:
+    image = np.zeros((16, 16, 3), dtype=np.float32)
+    import pytest
+
+    with pytest.raises(ValueError, match="frame_count"):
+        nodes.render_camera_motion(
+            image,
+            frame_count=1,
+            zoom_start=1.0,
+            zoom_end=1.1,
+            pan_x_start=0.0,
+            pan_x_end=0.0,
+            pan_y_start=0.0,
+            pan_y_end=0.0,
+        )
