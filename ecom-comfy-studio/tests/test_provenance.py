@@ -90,6 +90,9 @@ async def test_provenance_manifest_fields_and_consent_validation(
     assert payload["sku_id"] == "SKU-AVATAR-01"
     assert payload["workflow_hash"] == exec_res.workflow_hash
     assert len(payload["workflow_hash"]) == 64
+    assert payload["patched_workflow_hash"] == exec_res.patched_workflow_hash
+    assert payload["patched_workflow_snapshot"] == exec_res.patched_workflow
+    assert payload["comfyui_version"] == "not-recorded"
     assert payload["model_consent_id"] == "CONSENT-2026-888"
     assert payload["consent_verified"] is True
     assert payload["consent_status"] == "granted"
