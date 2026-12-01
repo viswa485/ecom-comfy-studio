@@ -284,7 +284,7 @@
   "18": {
     "inputs": {
       "brand_name": "Ecom Studio Demo",
-      "campaign_brief": "{{CAMPAIGN_BRIEF}}",
+      "campaign_brief": "{{CAMPAIGN_BRIEF}}, {{LIGHTING_PROMPT}}",
       "visual_tone": "subtle studio-wind fabric micro-motion, smooth restrained camera push-in, premium product-page motion",
       "brand_colors": "keep garment color and texture stable across every frame",
       "hard_constraints": "no garment morphing, flicker, logo warping, zipper deformation, frame tearing or uncontrolled camera movement"
