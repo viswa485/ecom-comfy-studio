@@ -70,6 +70,8 @@ async def test_provenance_manifest_fields_and_consent_validation(
         }),
         encoding="utf-8",
     )
+    segmentation_mask = tmp_path / "garment-mask.png"
+    segmentation_mask.write_bytes(sample_studio_image.read_bytes())
     manifest = build_provenance_manifest(
         catalog_item=item,
         workflow_path=wf_path,
@@ -78,6 +80,8 @@ async def test_provenance_manifest_fields_and_consent_validation(
         qa_report=qa_report,
         consent_registry_path=consent_registry,
         consent_purpose="digital_avatar",
+        segmentation_mask_path=segmentation_mask,
+        segmentation_model="fashion_segment",
         timestamp=fixed_ts,
     )
     out_json = write_provenance_manifest(manifest, tmp_path / "manifest.provenance.json")
@@ -102,6 +106,9 @@ async def test_provenance_manifest_fields_and_consent_validation(
     assert payload["qa_metrics"]["decision"] == qa_report.decision.value
     assert len(payload["source_image_sha256"]) == 64
     assert len(payload["output_asset_sha256"]) == 64
+    assert payload["segmentation_model"] == "fashion_segment"
+    assert payload["segmentation_mask_path"] == str(segmentation_mask)
+    assert len(payload["segmentation_mask_sha256"]) == 64
 
 
 def test_consent_id_requires_a_registry_match(tmp_path: Path) -> None:

@@ -146,3 +146,41 @@ def test_qa_gate_uses_sharpness_and_mask_reliability() -> None:
     decision, reasons = classify_qa_metrics(unreliable_mask, QAThresholds())
     assert decision == QADecision.HUMAN_REVIEW
     assert any("mask coverage" in reason.lower() for reason in reasons)
+
+
+def test_qa_uses_supplied_mask_and_fails_closed_on_empty_mask(
+    sample_studio_image: Path,
+    tmp_path: Path,
+) -> None:
+    with Image.open(sample_studio_image) as image:
+        source = np.asarray(image.convert("RGB"), dtype=np.uint8)
+    mask = np.zeros(source.shape[:2], dtype=np.uint8)
+    mask[160:680, 150:490] = 255
+    mask_path = tmp_path / "garment-mask.png"
+    Image.fromarray(mask, mode="L").save(mask_path)
+    output_path = tmp_path / "same.png"
+    Image.fromarray(source, mode="RGB").save(output_path)
+
+    report = evaluate_asset(
+        sku_id="SKU-MASK-01",
+        workflow_name="segmentation-test",
+        reference_image_path=sample_studio_image,
+        generated_asset_path=output_path,
+        mask_path=mask_path,
+    )
+    assert report.garment_mask_path == str(mask_path)
+    assert report.garment_mask_source == "provided_segmentation"
+    assert report.metrics.garment_mask_coverage > 0.0
+
+    empty_path = tmp_path / "empty-mask.png"
+    Image.fromarray(np.zeros_like(mask), mode="L").save(empty_path)
+    import pytest
+
+    with pytest.raises(ValueError, match="mask is empty"):
+        evaluate_asset(
+            sku_id="SKU-MASK-02",
+            workflow_name="segmentation-test",
+            reference_image_path=sample_studio_image,
+            generated_asset_path=output_path,
+            mask_path=empty_path,
+        )

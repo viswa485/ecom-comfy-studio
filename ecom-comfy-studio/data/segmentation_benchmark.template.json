@@ -1,0 +1,30 @@
+{
+  "schema_version": "1.0",
+  "description": "Use benchmark-segmentation with local labelled images; this file is documentation, not a runnable dataset.",
+  "directories": {
+    "images": "/path/to/dataset/images",
+    "ground_truth_masks": "/path/to/dataset/ground-truth"
+  },
+  "mask_convention": "single-channel PNG; white (255) is garment foreground and black (0) is background",
+  "image_extensions": [
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".webp"
+  ],
+  "ground_truth_matching": "Each image must have exactly one mask with the same file stem.",
+  "models": {
+    "birefnet": {
+      "node_class": "BiRefNetRMBG",
+      "workflow": "workflows/segmentation/04_segmentation_birefnet.json"
+    },
+    "clothes_segment": {
+      "node_class": "ClothesSegment",
+      "workflow": "workflows/segmentation/05_segmentation_clothes.json"
+    },
+    "fashion_segment": {
+      "node_class": "FashionSegmentClothing",
+      "workflow": "workflows/segmentation/06_segmentation_fashion.json"
+    }
+  }
+}

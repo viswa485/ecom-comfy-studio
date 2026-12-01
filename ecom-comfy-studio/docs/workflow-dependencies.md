@@ -16,11 +16,16 @@ The two still-image graphs use `EcomBrandPrompt`; the motion graph uses `EcomCam
 
 ## Third-party node packs
 
+| Pack | Use | Validation note |
+| --- | --- | --- |
+| [ComfyUI-RMBG](https://github.com/1038lab/ComfyUI-RMBG) | Campaign relocation plus three segmentation benchmark workflows | Upstream node classes checked against commit `f871167b325835b627e233d5792c93f3cfb79b18`: `BiRefNetRMBG`, `ClothesSegment`, `FashionSegmentClothing`. Install the pack separately; do not copy it into this repository. Integration license is GPL-3.0; check each checkpoint's own terms. |
+
+
 | Referenced class type | Workflow | Candidate pack / note |
 | --- | --- | --- |
-| `BiRefNet_Hugo` | Campaign relocation | BiRefNet implementation; verify the exact exported class name in the selected pack/version before installing |
+| `BiRefNetRMBG` | Campaign relocation + benchmark | Upstream-verified node class and input contract from ComfyUI-RMBG; outputs the garment/foreground mask used by downstream nodes |
 | `CannyEdgePreprocessor`, `OpenposePreprocessor` | Campaign, avatar | [comfyui_controlnet_aux](https://github.com/Fannovel16/comfyui_controlnet_aux) |
-| `IPAdapterModelLoader`, `IPAdapterAdvanced` | Avatar lookbook | [ComfyUI_IPAdapter_plus](https://github.com/cubiq/ComfyUI_IPAdapter_plus) |
+| `IPAdapterModelLoader`, `IPAdapterAdvanced` | Avatar lookbook | [ComfyUI_IPAdapter_plus](https://github.com/cubiq/ComfyUI_IPAdapter_plus) — maintenance-only upstream; pin a known working commit or replace this dependency before relying on the avatar graph |
 | `VHS_VideoCombine` | Motion from stills | [ComfyUI-VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite) |
 
 Other graph classes are expected to come from ComfyUI core. Verify the exact node list in the target installation; node names and input schemas can change across releases.
@@ -35,7 +40,8 @@ Other graph classes are expected to come from ComfyUI core. Verify the exact nod
 | `controlnet-openpose-sdxl-1.0.safetensors` | Avatar lookbook | SDXL OpenPose ControlNet |
 | `ip-adapter-plus_sdxl_vit-h.safetensors` | Avatar lookbook | SDXL IP-Adapter Plus |
 | `4x-UltraSharp.pth` | Campaign and avatar | Upscale model |
-| `ZhengPeng7/BiRefNet` | Campaign relocation | BiRefNet model identifier used by the segmentation node |
+| `1038lab/BiRefNet` (`BiRefNet-general`) | Campaign relocation + benchmark | BiRefNet model repository used by the upstream `BiRefNetRMBG` adapter |
+| `1038lab/segformer_clothes` | Segmentation benchmark | SegFormer clothing parser loaded by `ClothesSegment` |\n| `1038lab/segformer_fashion` | Segmentation benchmark | SegFormer fashion parser loaded by `FashionSegmentClothing` |
 
 These weights are not bundled. Place each file in the folder expected by its node pack, verify its source/license and record its SHA-256 hash in the deployment model manifest.
 
@@ -56,6 +62,9 @@ The `--mock` path does not load any of the third-party packs or model weights. I
 For motion specifically, the live graph uses `EcomCameraMotion` followed by `VHS_VideoCombine` to export MP4. The offline mock client emits animated WebP output.
 
 ## Recommended live validation order
+
+The new benchmark workflows are deliberately isolated in `workflows/segmentation/`; they do not silently change the legacy campaign or avatar graphs. Confirm the three segmentation node classes load before starting any comparative run.
+
 
 1. Start ComfyUI and inspect custom-node import logs.
 2. Confirm `EcomBrandPrompt` and `EcomCameraMotion` appear in the **Ecom Studio** category.

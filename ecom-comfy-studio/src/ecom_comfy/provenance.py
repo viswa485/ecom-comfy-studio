@@ -44,7 +44,7 @@ def is_consent_verified(
 class ProvenanceManifest(BaseModel):
     """Audit manifest; a verified flag is meaningful only relative to the registry snapshot hash."""
 
-    schema_version: str = "1.1.0"
+    schema_version: str = "1.2.0"
     asset_id: str
     sku_id: str
     product_category: str
@@ -70,6 +70,9 @@ class ProvenanceManifest(BaseModel):
     timestamp: str
     source_image_path: str
     source_image_sha256: str
+    segmentation_model: str | None = None
+    segmentation_mask_path: str | None = None
+    segmentation_mask_sha256: str | None = None
     output_asset_path: str
     output_asset_sha256: str
     prompt_id: str
@@ -87,14 +90,25 @@ def build_provenance_manifest(
     qa_report: QAReport,
     consent_registry_path: Path | None = None,
     consent_purpose: str = "campaign_image",
+    segmentation_mask_path: Path | None = None,
+    segmentation_model: str | None = None,
     timestamp: datetime | None = None,
 ) -> ProvenanceManifest:
     """Build provenance and attach the exact consent lookup outcome."""
     ts = (timestamp or datetime.now(UTC)).astimezone(UTC).isoformat()
     source_hash = compute_file_sha256(catalog_item.studio_image_path)
     output_hash = compute_file_sha256(output_asset_path)
+    mask_hash = (
+        compute_file_sha256(segmentation_mask_path)
+        if segmentation_mask_path is not None else None
+    )
+    if segmentation_mask_path is not None and not segmentation_model:
+        raise ValueError("segmentation_model is required when a segmentation mask is supplied")
     asset_id = hashlib.sha256(
-        f"{catalog_item.sku_id}:{execution_result.workflow_name}:{output_hash}".encode()
+        (
+            f"{catalog_item.sku_id}:{execution_result.workflow_name}:{output_hash}:"
+            f"{segmentation_model or ''}:{mask_hash or ''}"
+        ).encode()
     ).hexdigest()[:24]
     consent = verify_consent(
         catalog_item.model_consent_id,
@@ -139,6 +153,9 @@ def build_provenance_manifest(
         timestamp=ts,
         source_image_path=str(catalog_item.studio_image_path),
         source_image_sha256=source_hash,
+        segmentation_model=segmentation_model,
+        segmentation_mask_path=(str(segmentation_mask_path) if segmentation_mask_path else None),
+        segmentation_mask_sha256=mask_hash,
         output_asset_path=str(output_asset_path),
         output_asset_sha256=output_hash,
         prompt_id=execution_result.prompt_id,

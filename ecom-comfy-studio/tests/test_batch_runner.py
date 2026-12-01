@@ -21,6 +21,7 @@ def test_batch_runner_cli_mock_end_to_end(repo_root: Path, tmp_path: Path) -> No
     result = runner.invoke(
         app,
         [
+            "run",
             "--csv",
             str(csv_path),
             "--workflows-dir",
@@ -74,6 +75,7 @@ def test_batch_runner_require_consent_rejects_missing_consent(
     result = runner.invoke(
         app,
         [
+            "run",
             "--csv",
             str(bad_csv),
             "--workflows-dir",
@@ -104,6 +106,7 @@ def test_batch_runner_dry_run_validates_without_writing_outputs(
     result = runner.invoke(
         app,
         [
+            "run",
             "--csv",
             str(repo_root / "data" / "catalog_sample.csv"),
             "--workflows-dir",
@@ -178,3 +181,92 @@ async def test_batch_runner_auto_retries_on_retry_verdict(
     assert summary.total_assets == 1
     assert summary.assets[0].attempts == 2
     assert summary.assets[0].qa_decision == QADecision.PASS
+
+
+@pytest.mark.asyncio
+async def test_batch_uses_supplied_masks_and_records_mask_provenance(
+    repo_root: Path,
+    sample_studio_image: Path,
+    tmp_path: Path,
+) -> None:
+    import numpy as np
+    from PIL import Image
+
+    from ecom_comfy.batch_runner import run_batch_async
+
+    csv_path = tmp_path / "single.csv"
+    csv_path.write_text(
+        "sku_id,product_category,studio_image_path,campaign_brief,model_consent_id\n"
+        f"SKU-MASK-01,outerwear,{sample_studio_image},studio catalog,CONSENT-1\n",
+        encoding="utf-8",
+    )
+    mask_dir = tmp_path / "masks"
+    mask_dir.mkdir()
+    with Image.open(sample_studio_image) as source:
+        width, height = source.size
+
+    mask = np.zeros((height, width), dtype=np.uint8)
+    mask[160:680, 150:490] = 255
+    Image.fromarray(mask, mode="L").save(mask_dir / "SKU-MASK-01.png")
+
+    summary = await run_batch_async(
+        csv_path=csv_path,
+        workflows_dir=repo_root / "workflows",
+        output_dir=tmp_path / "out",
+        selected_workflows=["01_campaign_relocation"],
+        mock=True,
+        segmentation_mask_dir=mask_dir,
+        segmentation_model="fashion_segment",
+    )
+
+    assert summary.total_assets == 1
+    asset = summary.assets[0]
+    assert asset.segmentation_model == "fashion_segment"
+    assert asset.segmentation_mask_path == str(mask_dir / "SKU-MASK-01.png")
+
+    qa_payload = json.loads(Path(asset.qa_report_path).read_text(encoding="utf-8"))
+    assert qa_payload["garment_mask_source"] == "provided_segmentation"
+    assert qa_payload["garment_mask_path"] == str(mask_dir / "SKU-MASK-01.png")
+
+    provenance_payload = json.loads(Path(asset.provenance_path).read_text(encoding="utf-8"))
+    assert provenance_payload["segmentation_model"] == "fashion_segment"
+    assert provenance_payload["segmentation_mask_path"] == str(mask_dir / "SKU-MASK-01.png")
+    assert len(provenance_payload["segmentation_mask_sha256"]) == 64
+
+
+def test_batch_preflight_rejects_empty_supplied_masks(
+    repo_root: Path,
+    tmp_path: Path,
+) -> None:
+    import numpy as np
+    from PIL import Image
+
+    from ecom_comfy.batch_runner import validate_batch_inputs
+
+    csv_path = repo_root / "data" / "catalog_sample.csv"
+    masks_dir = tmp_path / "masks"
+    masks_dir.mkdir()
+
+    for item in load_catalog_csv(csv_path):
+        Image.fromarray(np.zeros((32, 32), dtype=np.uint8), mode="L").save(
+            masks_dir / f"{item.sku_id}.png"
+        )
+
+    with pytest.raises(ValueError, match="Invalid segmentation mask"):
+        validate_batch_inputs(
+            csv_path=csv_path,
+            workflows_dir=repo_root / "workflows",
+            segmentation_mask_dir=masks_dir,
+        )
+
+
+def test_catalog_rejects_unsafe_sku_identifiers(tmp_path: Path) -> None:
+    unsafe_csv = tmp_path / "unsafe.csv"
+    unsafe_csv.write_text(
+        "sku_id,product_category,studio_image_path,campaign_brief,model_consent_id\n"
+        "../outside,dresses,does-not-need-to-exist.png,lookbook,CONSENT-1\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError):
+        load_catalog_csv(unsafe_csv)

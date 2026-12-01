@@ -27,7 +27,7 @@ A node-link pair such as `["18", 0]` must remain a ComfyUI link. Replacing it wi
 
 ## 1. Campaign relocation
 
-`01_campaign_relocation.json` uses the uploaded studio still as the source, estimates a foreground mask with `BiRefNet_Hugo`, and uses Canny edges with ControlNet to guide the inpainted scene. The original source is composited back through the garment mask before upscaling, reducing the risk of changing the product region.
+`01_campaign_relocation.json` uses the uploaded studio still as the source, estimates a foreground mask with the upstream `BiRefNetRMBG` node from ComfyUI-RMBG (model `BiRefNet-general`), and uses Canny edges with ControlNet to guide the inpainted scene. The original source is composited back through the garment mask before upscaling, reducing the risk of changing the product region.
 
 The graph contains an `EcomBrandPrompt` node (ID `18`) connected to the positive `CLIPTextEncode` node (ID `5`). The Python patcher updates the tagged input image, brand brief, seed and output prefix.
 
@@ -58,7 +58,7 @@ This is **deterministic camera movement** applied to a still. It is not a latent
 
 ## Validation checklist
 
-1. Run `ecom-comfy --dry-run` with the sample catalog and demo consent registry.
+1. Run `ecom-comfy run --dry-run` with the sample catalog and demo consent registry.
 2. Start a pinned ComfyUI version with all required custom nodes installed.
 3. Open each workflow in the UI and resolve any missing or renamed node class.
 4. Validate the campaign graph with a test garment and inspect mask boundaries.

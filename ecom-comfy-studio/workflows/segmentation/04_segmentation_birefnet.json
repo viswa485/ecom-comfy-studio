@@ -1,0 +1,40 @@
+{
+  "1": {
+    "inputs": {
+      "image": "input-placeholder"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Segmentation benchmark input",
+      "ecom_param": "input_image"
+    }
+  },
+  "2": {
+    "inputs": {
+      "image": ["1", 0],
+      "model": "BiRefNet-general",
+      "sensitivity": 1.0,
+      "mask_blur": 0,
+      "mask_offset": 0,
+      "invert_output": false,
+      "refine_foreground": false,
+      "unload_model": true,
+      "background": "Alpha"
+    },
+    "class_type": "BiRefNetRMBG",
+    "_meta": {
+      "title": "BiRefNet foreground mask"
+    }
+  },
+  "3": {
+    "inputs": {
+      "images": ["2", 2],
+      "filename_prefix": "ecom_segmentation_birefnet"
+    },
+    "class_type": "SaveImage",
+    "_meta": {
+      "title": "Save BiRefNet mask preview",
+      "ecom_param": "output_asset"
+    }
+  }
+}

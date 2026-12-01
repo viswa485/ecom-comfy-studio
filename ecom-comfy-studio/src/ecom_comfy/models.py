@@ -82,7 +82,12 @@ LIGHTING_PRESETS: dict[LightingPresetName, LightingPresetConfig] = {
 class CatalogItem(BaseModel):
     """Single SKU row parsed from the catalog CSV."""
 
-    sku_id: str = Field(min_length=1)
+    sku_id: str = Field(
+        min_length=2,
+        max_length=64,
+        pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$",
+        description="Safe identifier used in filenames and output paths.",
+    )
     product_category: str = Field(min_length=1)
     studio_image_path: Path
     campaign_brief: str = Field(min_length=1)
@@ -120,6 +125,8 @@ class QAReport(BaseModel):
     workflow_name: str
     reference_image_path: str
     generated_asset_path: str
+    garment_mask_path: str | None = None
+    garment_mask_source: str = "heuristic_fallback"
     evaluated_frame_path: str | None = None
     decision: QADecision
     reasons: list[str] = Field(default_factory=list)
