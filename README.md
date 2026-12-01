@@ -18,7 +18,7 @@ This project explores those engineering concerns with real ComfyUI API-format wo
 | --- | --- |
 | ComfyUI execution | Async Python REST/WebSocket client, job timeouts, retry handling, progress events and deterministic mock mode |
 | Workflow engineering | Three parameterized API-format graphs: campaign relocation, digital-avatar lookbook and still-to-motion |
-| Custom nodes | Four ComfyUI V1 nodes for SKU validation, brand prompt composition, consent checks and release gating |
+| Custom nodes | Five ComfyUI V1 nodes for SKU validation, brand prompt composition, consent checks, release gating and deterministic product camera motion |
 | Batch orchestration | CSV catalog input, bounded concurrency, per-job error isolation and configurable QA retry attempts |
 | Visual QA | Resolution, aspect ratio, garment-region SSIM proxy, HSV histogram distance, sharpness ratio and mask coverage |
 | Consent and governance | Fail-closed registry matching by ID, SKU, purpose, status and validity window |
