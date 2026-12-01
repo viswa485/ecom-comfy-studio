@@ -237,7 +237,8 @@ async def test_batch_uses_supplied_masks_and_records_mask_provenance(
     assert len(provenance_payload["segmentation_mask_sha256"]) == 64
 
 
-def test_batch_preflight_validates_per_sku_workflow_inputs(
+@pytest.mark.asyncio
+async def test_batch_preflight_validates_per_sku_workflow_inputs(
     repo_root: Path,
     sample_studio_image: Path,
     tmp_path: Path,
@@ -264,6 +265,29 @@ def test_batch_preflight_validates_per_sku_workflow_inputs(
     )
     assert len(items) == 1
     assert [workflow.stem for workflow in workflows] == ["02_digital_avatar_lookbook"]
+
+    from ecom_comfy.batch_runner import run_batch_async
+
+    summary = await run_batch_async(
+        csv_path=csv_path,
+        workflows_dir=repo_root / "workflows",
+        output_dir=tmp_path / "avatar-batch-output",
+        selected_workflows=["02_digital_avatar_lookbook"],
+        mock=True,
+        workflow_inputs_dir=inputs_root,
+    )
+    assert summary.total_assets == 1
+    provenance = json.loads(
+        Path(summary.assets[0].provenance_path).read_text(encoding="utf-8")
+    )
+    assert (
+        provenance["patched_workflow_snapshot"]["3"]["inputs"]["image"]
+        == "consented_avatar_base.png"
+    )
+    assert (
+        provenance["patched_workflow_snapshot"]["5"]["inputs"]["image"]
+        == "avatar_tryon_mask.png"
+    )
 
     (avatar_dir / "avatar_tryon_mask.png").unlink()
     with pytest.raises(ValueError, match="Invalid workflow auxiliary inputs"):
