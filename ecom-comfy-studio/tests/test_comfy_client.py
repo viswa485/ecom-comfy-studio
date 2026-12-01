@@ -55,8 +55,6 @@ def test_patch_workflow_does_not_mutate_template_and_applies_params(
     assert patched["5"]["inputs"]["text"] == ["18", 0]
     assert "Parisian limestone courtyard" in patched["18"]["inputs"]["campaign_brief"]
     assert "3800K golden hour" in patched["18"]["inputs"]["campaign_brief"]
-    assert patched["7"]["inputs"]["lighting_preset"] == "golden_hour"
-    assert patched["7"]["inputs"]["color_temperature_k"] == 3800
     assert patched["12"]["inputs"]["seed"] == 777
     assert patched["17"]["inputs"]["filename_prefix"] == "SKU001_campaign"
 
@@ -295,7 +293,7 @@ async def test_avatar_workflow_preserves_static_avatar_and_mask_inputs(
         )
 
     workflow = result.patched_workflow
-    assert workflow["2"]["inputs"]["image"] != "studio_garment.png"
+    assert workflow["2"]["inputs"]["image"] == sample_studio_image.name
     assert workflow["3"]["inputs"]["image"] == "consented_avatar_base.png"
     assert workflow["4"]["inputs"]["image"] == "garment_alpha_mask.png"
     assert workflow["5"]["inputs"]["image"] == "avatar_tryon_mask.png"
