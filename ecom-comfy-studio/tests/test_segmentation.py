@@ -165,6 +165,7 @@ async def test_benchmark_preflight_rejects_case_insensitive_stem_collisions(
     ground_truth_dir = tmp_path / "ground-truth"
     images_dir.mkdir()
     ground_truth_dir.mkdir()
+    (tmp_path / "workflows").mkdir()
     (images_dir / "SKU-Case.png").write_bytes(sample_studio_image.read_bytes())
     (images_dir / "sku-case.jpg").write_bytes(sample_studio_image.read_bytes())
 
