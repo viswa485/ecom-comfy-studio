@@ -361,6 +361,87 @@ def test_still_to_video_workflow_uses_camera_motion_and_video_export(
 
 
 @pytest.mark.asyncio
+async def test_concurrent_live_executions_use_unique_upload_and_session_ids(
+    monkeypatch: pytest.MonkeyPatch,
+    workflows_dir: Path,
+    sample_studio_image: Path,
+    tmp_path: Path,
+) -> None:
+    client = ComfyClient(mock=False)
+    first_source = tmp_path / "sku-a" / "product.png"
+    second_source = tmp_path / "sku-b" / "product.png"
+    first_source.parent.mkdir()
+    second_source.parent.mkdir()
+    first_source.write_bytes(sample_studio_image.read_bytes())
+    second_source.write_bytes(sample_studio_image.read_bytes())
+
+    uploaded_names: list[str] = []
+    queued_sessions: list[str] = []
+    patched_input_names: list[str] = []
+
+    async def fake_upload(
+        image_path: Path,
+        *,
+        remote_name: str | None = None,
+        overwrite: bool = False,
+    ) -> str:
+        assert overwrite is False
+        assert remote_name is not None
+        uploaded_names.append(remote_name)
+        return remote_name
+
+    async def fake_queue_and_wait(
+        workflow: dict[str, object],
+        *,
+        client_id: str | None = None,
+        on_progress: object = None,
+    ) -> str:
+        assert client_id is not None
+        queued_sessions.append(client_id)
+        patched_input_names.append(str(workflow["2"]["inputs"]["image"]))
+        return f"prompt-{client_id}"
+
+    async def fake_history(_prompt_id: str) -> dict[str, object]:
+        return {}
+
+    async def fake_download(
+        _history: dict[str, object],
+        output_dir: Path,
+    ) -> list[Path]:
+        output_dir.mkdir(parents=True, exist_ok=True)
+        output_path = output_dir / "generated.png"
+        output_path.write_bytes(b"synthetic-output")
+        return [output_path]
+
+    monkeypatch.setattr(client, "upload_image", fake_upload)
+    monkeypatch.setattr(client, "queue_prompt_and_wait", fake_queue_and_wait)
+    monkeypatch.setattr(client, "get_history", fake_history)
+    monkeypatch.setattr(client, "download_outputs", fake_download)
+
+    workflow_path = workflows_dir / "01_campaign_relocation.json"
+    await asyncio.gather(
+        client.execute_workflow(
+            workflow_path,
+            input_image_path=first_source,
+            prompt="first product",
+            output_dir=tmp_path / "out-a",
+        ),
+        client.execute_workflow(
+            workflow_path,
+            input_image_path=second_source,
+            prompt="second product",
+            output_dir=tmp_path / "out-b",
+        ),
+    )
+
+    assert len(uploaded_names) == 2
+    assert len(set(uploaded_names)) == 2
+    assert len(queued_sessions) == 2
+    assert len(set(queued_sessions)) == 2
+    assert len(set(patched_input_names)) == 2
+
+
+@pytest.mark.asyncio
 async def test_avatar_workflow_preserves_static_avatar_and_mask_inputs(
     workflows_dir: Path,
     sample_studio_image: Path,
