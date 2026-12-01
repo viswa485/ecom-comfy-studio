@@ -189,6 +189,37 @@ async def test_live_http_client_retry_upload_queue_history_and_download(
 
 
 @pytest.mark.asyncio
+async def test_live_node_preflight_reports_missing_custom_nodes() -> None:
+    import httpx
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/object_info"
+        return httpx.Response(
+            200,
+            json={
+                "LoadImage": {"input": {}},
+                "SaveImage": {"input": {}},
+            },
+        )
+
+    async with httpx.AsyncClient(
+        base_url="http://comfy.local",
+        transport=httpx.MockTransport(handler),
+    ) as http:
+        client = ComfyClient(base_url="http://comfy.local", http_client=http)
+        present = await client.validate_workflow_nodes({
+            "1": {"class_type": "LoadImage", "inputs": {}},
+            "2": {"class_type": "SaveImage", "inputs": {}},
+        })
+        assert present == {"LoadImage", "SaveImage"}
+
+        with pytest.raises(Exception, match="missing required workflow node class"):
+            await client.validate_workflow_nodes({
+                "1": {"class_type": "EcomCameraMotion", "inputs": {}},
+            })
+
+
+@pytest.mark.asyncio
 async def test_queue_prompt_connects_websocket_before_submitting_prompt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
