@@ -114,3 +114,10 @@ def test_workflow_purpose_is_explicit() -> None:
     assert workflow_consent_purpose("01_campaign_relocation") == "campaign_image"
     assert workflow_consent_purpose("02_digital_avatar_lookbook") == "digital_avatar"
     assert workflow_consent_purpose("03_motion_from_stills") == "video_generation"
+
+
+def test_unknown_workflow_has_no_implicit_consent_purpose() -> None:
+    import pytest
+
+    with pytest.raises(ValueError, match="No consent purpose is configured"):
+        workflow_consent_purpose("04_unknown_experiment")
