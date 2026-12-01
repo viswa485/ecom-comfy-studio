@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from ecom_comfy.comfy_client import ComfyClient
 from ecom_comfy.models import (
