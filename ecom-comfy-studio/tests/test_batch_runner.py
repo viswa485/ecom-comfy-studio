@@ -50,7 +50,10 @@ def test_batch_runner_cli_mock_end_to_end(repo_root: Path, tmp_path: Path) -> No
     assert summary["mock_mode"] is True
     assert summary["duration_seconds"] >= 0
     assert summary["jobs_per_minute"] >= 0
-    assert summary["counts_by_decision"]["PASS"] == 9
+    # The offline demo intentionally supplies no labelled garment masks. The
+    # conservative QA policy therefore keeps every asset in human review.
+    assert summary["counts_by_decision"]["PASS"] == 0
+    assert summary["counts_by_decision"]["HUMAN_REVIEW"] == 9
 
     for entry in summary["assets"]:
         assert Path(entry["asset_path"]).exists()
