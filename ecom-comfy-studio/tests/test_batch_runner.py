@@ -270,3 +270,62 @@ def test_catalog_rejects_unsafe_sku_identifiers(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError):
         load_catalog_csv(unsafe_csv)
+
+
+def test_load_catalog_csv_rejects_empty_rows_and_duplicate_skus(tmp_path: Path) -> None:
+    header = (
+        "sku_id,product_category,studio_image_path,campaign_brief,model_consent_id\\n"
+    )
+    empty_csv = tmp_path / "empty.csv"
+    empty_csv.write_text(header, encoding="utf-8")
+    with pytest.raises(ValueError, match="no data rows"):
+        load_catalog_csv(empty_csv)
+
+    duplicate_csv = tmp_path / "duplicates.csv"
+    duplicate_csv.write_text(
+        header
+        + "SKU-01,outerwear,missing.png,lookbook,CONSENT-1\\n"
+        + "sku-01,outerwear,missing.png,lookbook,CONSENT-2\\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="duplicate SKU"):
+        load_catalog_csv(duplicate_csv)
+
+
+@pytest.mark.asyncio
+async def test_batch_counts_empty_workflow_outputs_as_failed_jobs(
+    repo_root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ecom_comfy.batch_runner import run_batch_async
+    from ecom_comfy.models import LightingPresetName, WorkflowExecutionResult
+
+    async def execute_without_outputs(self: object, workflow_path: Path, **kwargs: object):
+        return WorkflowExecutionResult(
+            prompt_id="mock-empty",
+            workflow_name=workflow_path.stem,
+            workflow_hash="workflow-hash",
+            patched_workflow_hash="patched-hash",
+            seed=42,
+            lighting_preset=LightingPresetName.STUDIO_SOFTBOX,
+            output_files=[],
+            mock_mode=True,
+            patched_workflow={},
+        )
+
+    monkeypatch.setattr(
+        "ecom_comfy.batch_runner.ComfyClient.execute_workflow",
+        execute_without_outputs,
+    )
+    summary = await run_batch_async(
+        csv_path=repo_root / "data" / "catalog_sample.csv",
+        workflows_dir=repo_root / "workflows",
+        output_dir=tmp_path / "empty-output-run",
+        selected_workflows=["01_campaign_relocation"],
+        mock=True,
+    )
+    assert summary.total_jobs == 3
+    assert summary.total_assets == 0
+    assert summary.failed_jobs == 3
+    assert all("without producing output files" in error.error for error in summary.errors)
