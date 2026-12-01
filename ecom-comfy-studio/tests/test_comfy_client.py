@@ -23,6 +23,11 @@ def test_all_workflow_templates_are_valid_dags(workflows_dir: Path) -> None:
         "03_motion_from_stills.json",
     ]
 
+    campaign = load_workflow(workflows_dir / "01_campaign_relocation.json")
+    assert campaign["3"]["class_type"] == "BiRefNetRMBG"
+    assert campaign["3"]["inputs"]["model"] == "BiRefNet-general"
+    assert campaign["3"]["inputs"]["image"] == ["2", 0]
+
     for wf_path in templates:
         wf = load_workflow(wf_path)
         node_ids = set(wf.keys())
