@@ -236,6 +236,16 @@ def test_signed_human_approval_is_bound_to_manifest_and_output_hash(
     ) is False
 
     manifest_path.write_text(original_manifest, encoding="utf-8")
+    payload = json.loads(original_manifest)
+    payload["approval_history"][0]["reason"] = "tampered audit event"
+    manifest_path.write_text(json.dumps(payload), encoding="utf-8")
+    assert verify_human_approval(
+        manifest_path,
+        signing_key=reviewer_key,
+        reviewer_id="creative-lead",
+    ) is False
+
+    manifest_path.write_text(original_manifest, encoding="utf-8")
     asset_path.write_bytes(b"changed output bytes")
     assert verify_human_approval(
         manifest_path,
