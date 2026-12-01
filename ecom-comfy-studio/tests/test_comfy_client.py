@@ -23,6 +23,11 @@ def test_all_workflow_templates_are_valid_dags(workflows_dir: Path) -> None:
         "03_motion_from_stills.json",
     ]
 
+    campaign = load_workflow(workflows_dir / "01_campaign_relocation.json")
+    assert campaign["3"]["class_type"] == "BiRefNetRMBG"
+    assert campaign["3"]["inputs"]["model"] == "BiRefNet-general"
+    assert campaign["3"]["inputs"]["image"] == ["2", 0]
+
     for wf_path in templates:
         wf = load_workflow(wf_path)
         node_ids = set(wf.keys())
@@ -52,10 +57,9 @@ def test_patch_workflow_does_not_mutate_template_and_applies_params(
     assert compute_workflow_hash(template) == original_hash
     assert compute_workflow_hash(patched) != original_hash
     assert patched["2"]["inputs"]["image"] == "uploaded_trench.png"
-    assert "Parisian limestone courtyard" in patched["5"]["inputs"]["text"]
-    assert "3800K golden hour" in patched["5"]["inputs"]["text"]
-    assert patched["7"]["inputs"]["lighting_preset"] == "golden_hour"
-    assert patched["7"]["inputs"]["color_temperature_k"] == 3800
+    assert patched["5"]["inputs"]["text"] == ["18", 0]
+    assert "Parisian limestone courtyard" in patched["18"]["inputs"]["campaign_brief"]
+    assert "3800K golden hour" in patched["18"]["inputs"]["campaign_brief"]
     assert patched["12"]["inputs"]["seed"] == 777
     assert patched["17"]["inputs"]["filename_prefix"] == "SKU001_campaign"
 
@@ -118,10 +122,13 @@ async def test_live_http_client_retry_upload_queue_history_and_download(
 
     import httpx
 
-    attempts = {"prompt": 0}
+    attempts = {"prompt": 0, "stats": 0}
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/system_stats":
+            attempts["stats"] += 1
+            if attempts["stats"] == 1:
+                return httpx.Response(503, text="temporarily busy")
             return httpx.Response(200, json={"system": {"comfyui_version": "0.3.0"}})
         if request.url.path == "/upload/image":
             return httpx.Response(200, json={"name": "uploaded.png", "subfolder": "ecom"})
@@ -160,9 +167,14 @@ async def test_live_http_client_retry_upload_queue_history_and_download(
         )
         stats = await client.health_check()
         assert stats["system"]["comfyui_version"] == "0.3.0"
+        assert attempts["stats"] == 2  # Safe GET retry after a transient 503.
 
         uploaded = await client.upload_image(sample_studio_image)
         assert uploaded == "ecom/uploaded.png"
+
+        with pytest.raises(httpx.HTTPStatusError):
+            await client.queue_prompt({"1": {"class_type": "LoadImage", "inputs": {}}})
+        assert attempts["prompt"] == 1  # Never duplicate a generation POST.
 
         pid = await client.queue_prompt({"1": {"class_type": "LoadImage", "inputs": {}}})
         assert pid == "live-pid-123"
@@ -230,3 +242,92 @@ async def test_wait_for_completion_handles_progress_and_execution_error(
     )
     with pytest.raises(ComfyExecutionError, match="OOM"):
         await client.wait_for_completion("p2")
+
+
+
+def test_visual_workflows_use_the_repository_brand_prompt_node(
+    workflows_dir: Path,
+) -> None:
+    for workflow_name in ("01_campaign_relocation.json", "02_digital_avatar_lookbook.json"):
+        workflow = load_workflow(workflows_dir / workflow_name)
+        brand_nodes = [
+            (node_id, node)
+            for node_id, node in workflow.items()
+            if node["class_type"] == "EcomBrandPrompt"
+        ]
+        assert len(brand_nodes) == 1, workflow_name
+        brand_id, _ = brand_nodes[0]
+        positive_prompt_nodes = [
+            node
+            for node in workflow.values()
+            if node.get("_meta", {}).get("ecom_param") == "prompt"
+        ]
+        assert len(positive_prompt_nodes) == 1, workflow_name
+        assert positive_prompt_nodes[0]["inputs"]["text"] == [brand_id, 0]
+
+
+def test_still_to_video_workflow_uses_camera_motion_and_video_export(
+    workflows_dir: Path,
+) -> None:
+    workflow = load_workflow(workflows_dir / "03_motion_from_stills.json")
+    camera_nodes = [
+        (node_id, node)
+        for node_id, node in workflow.items()
+        if node["class_type"] == "EcomCameraMotion"
+    ]
+    assert len(camera_nodes) == 1
+    camera_id, _ = camera_nodes[0]
+    video_nodes = [
+        node for node in workflow.values()
+        if node["class_type"] == "VHS_VideoCombine"
+    ]
+    assert len(video_nodes) == 1
+    assert video_nodes[0]["inputs"]["images"] == [camera_id, 0]
+    assert video_nodes[0]["inputs"]["format"] == "video/h264-mp4"
+
+
+
+@pytest.mark.asyncio
+async def test_avatar_workflow_preserves_static_avatar_and_mask_inputs(
+    workflows_dir: Path,
+    sample_studio_image: Path,
+    tmp_path: Path,
+) -> None:
+    wf_path = workflows_dir / "02_digital_avatar_lookbook.json"
+    async with ComfyClient(mock=True) as client:
+        result = await client.execute_workflow(
+            wf_path,
+            input_image_path=sample_studio_image,
+            prompt="studio lookbook",
+            seed=123,
+            lighting_preset=LightingPresetName.STUDIO_SOFTBOX,
+            output_dir=tmp_path / "avatar",
+            filename_prefix="SKU-AVATAR",
+        )
+
+    workflow = result.patched_workflow
+    assert workflow["2"]["inputs"]["image"] == sample_studio_image.name
+    assert workflow["3"]["inputs"]["image"] == "consented_avatar_base.png"
+    assert workflow["4"]["inputs"]["image"] == "garment_alpha_mask.png"
+    assert workflow["5"]["inputs"]["image"] == "avatar_tryon_mask.png"
+    assert workflow["9"]["class_type"] == "IPAdapterAdvanced"
+    assert workflow["9"]["inputs"]["ipadapter"] == ["20", 0]
+    assert workflow["9"]["inputs"]["attn_mask"] == ["5", 1]
+
+
+@pytest.mark.asyncio
+async def test_download_outputs_rejects_path_traversal(tmp_path: Path) -> None:
+    from ecom_comfy.comfy_client import ComfyClient, ComfyClientError
+
+    client = ComfyClient(mock=False)
+    history = {
+        "outputs": {
+            "17": {
+                "images": [
+                    {"filename": "../outside.png", "subfolder": "", "type": "output"}
+                ]
+            }
+        }
+    }
+    with pytest.raises(ComfyClientError, match="unsafe ComfyUI output filename"):
+        await client.download_outputs(history, tmp_path / "downloads")

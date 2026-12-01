@@ -2,7 +2,7 @@
   "1": {
     "class_type": "CheckpointLoaderSimple",
     "inputs": {
-      "ckpt_name": "flux1-dev-fp8.safetensors"
+      "ckpt_name": "sd_xl_base_1.0.safetensors"
     },
     "_meta": {
       "title": "Load Avatar Lookbook Checkpoint"
@@ -30,32 +30,36 @@
     }
   },
   "4": {
-    "class_type": "SAM2GarmentSegment",
+    "class_type": "LoadImage",
     "inputs": {
-      "image": ["2", 0],
-      "prompt": "garment apparel product",
-      "threshold": 0.45
+      "image": "garment_alpha_mask.png",
+      "upload": "image"
     },
     "_meta": {
-      "title": "Stage 1: SAM2 Garment Mask Extraction"
+      "title": "Load Prepared Garment Alpha Mask"
     }
   },
   "5": {
-    "class_type": "SAM2GarmentSegment",
+    "class_type": "LoadImage",
     "inputs": {
-      "image": ["3", 0],
-      "prompt": "upper and lower clothing region",
-      "threshold": 0.40
+      "image": "avatar_tryon_mask.png",
+      "upload": "image"
     },
     "_meta": {
-      "title": "Stage 1: Segment Avatar Try-On Region"
+      "title": "Load Prepared Avatar Try-On Mask"
     }
   },
   "6": {
     "class_type": "CLIPTextEncode",
     "inputs": {
-      "text": "{{CAMPAIGN_BRIEF}}, full-body lookbook editorial model wearing exact garment, {{LIGHTING_PROMPT}}, natural fabric drape",
-      "clip": ["1", 1]
+      "text": [
+        "19",
+        0
+      ],
+      "clip": [
+        "1",
+        1
+      ]
     },
     "_meta": {
       "title": "Stage 2: Lookbook Positive Prompt",
@@ -66,50 +70,61 @@
     "class_type": "CLIPTextEncode",
     "inputs": {
       "text": "extra limbs, distorted hands, altered garment pattern, plastic skin, unnatural fabric folds, watermark",
-      "clip": ["1", 1]
+      "clip": [
+        "1",
+        1
+      ]
     },
     "_meta": {
       "title": "Stage 2: Lookbook Negative Prompt",
       "ecom_param": "negative_prompt"
     }
   },
-  "8": {
-    "class_type": "ICLightRelightConditioning",
-    "inputs": {
-      "positive": ["6", 0],
-      "negative": ["7", 0],
-      "vae": ["1", 2],
-      "foreground_image": ["4", 0],
-      "foreground_mask": ["4", 1],
-      "lighting_preset": "studio_softbox",
-      "color_temperature_k": 5600,
-      "intensity": 1.0,
-      "light_direction": "front_45_left"
-    },
-    "_meta": {
-      "title": "Stage 2: Match Avatar & Garment Lighting",
-      "ecom_param": "lighting_preset"
-    }
-  },
   "9": {
-    "class_type": "IPAdapterGarmentTransfer",
+    "class_type": "IPAdapterAdvanced",
     "inputs": {
-      "model": ["1", 0],
-      "garment_image": ["4", 0],
-      "garment_mask": ["4", 1],
+      "model": [
+        "1",
+        0
+      ],
+      "ipadapter": [
+        "20",
+        0
+      ],
+      "image": [
+        "2",
+        0
+      ],
       "weight": 0.92,
-      "noise": 0.15
+      "weight_type": "ease in-out",
+      "combine_embeds": "concat",
+      "start_at": 0,
+      "end_at": 0.85,
+      "embeds_scaling": "V only",
+      "attn_mask": [
+        "5",
+        1
+      ]
     },
     "_meta": {
-      "title": "Stage 2: Bind Garment Texture via IP-Adapter"
+      "title": "Stage 2: Apply SDXL IP-Adapter Garment Reference"
     }
   },
   "10": {
     "class_type": "VAEEncodeForInpaint",
     "inputs": {
-      "pixels": ["3", 0],
-      "vae": ["1", 2],
-      "mask": ["5", 1],
+      "pixels": [
+        "3",
+        0
+      ],
+      "vae": [
+        "1",
+        2
+      ],
+      "mask": [
+        "5",
+        1
+      ],
       "grow_mask_by": 12
     },
     "_meta": {
@@ -119,7 +134,10 @@
   "11": {
     "class_type": "OpenposePreprocessor",
     "inputs": {
-      "image": ["3", 0],
+      "image": [
+        "3",
+        0
+      ],
       "detect_hand": "enable",
       "detect_body": "enable",
       "detect_face": "enable",
@@ -141,13 +159,25 @@
   "13": {
     "class_type": "ControlNetApplyAdvanced",
     "inputs": {
-      "positive": ["8", 0],
-      "negative": ["8", 1],
-      "control_net": ["12", 0],
-      "image": ["11", 0],
-      "strength": 0.90,
-      "start_percent": 0.0,
-      "end_percent": 0.90
+      "positive": [
+        "6",
+        0
+      ],
+      "negative": [
+        "7",
+        0
+      ],
+      "control_net": [
+        "12",
+        0
+      ],
+      "image": [
+        "11",
+        0
+      ],
+      "strength": 0.9,
+      "start_percent": 0,
+      "end_percent": 0.9
     },
     "_meta": {
       "title": "Stage 3: Lock Avatar Pose During Try-On"
@@ -156,10 +186,22 @@
   "14": {
     "class_type": "KSampler",
     "inputs": {
-      "model": ["9", 0],
-      "positive": ["13", 0],
-      "negative": ["13", 1],
-      "latent_image": ["10", 0],
+      "model": [
+        "9",
+        0
+      ],
+      "positive": [
+        "13",
+        0
+      ],
+      "negative": [
+        "13",
+        1
+      ],
+      "latent_image": [
+        "10",
+        0
+      ],
       "seed": 42,
       "steps": 30,
       "cfg": 5.5,
@@ -175,8 +217,14 @@
   "15": {
     "class_type": "VAEDecode",
     "inputs": {
-      "samples": ["14", 0],
-      "vae": ["1", 2]
+      "samples": [
+        "14",
+        0
+      ],
+      "vae": [
+        "1",
+        2
+      ]
     },
     "_meta": {
       "title": "Stage 4: Decode Lookbook Image"
@@ -194,8 +242,14 @@
   "17": {
     "class_type": "ImageUpscaleWithModel",
     "inputs": {
-      "upscale_model": ["16", 0],
-      "image": ["15", 0]
+      "upscale_model": [
+        "16",
+        0
+      ],
+      "image": [
+        "15",
+        0
+      ]
     },
     "_meta": {
       "title": "Stage 4: Upscale Lookbook Asset"
@@ -204,12 +258,38 @@
   "18": {
     "class_type": "SaveImage",
     "inputs": {
-      "images": ["17", 0],
+      "images": [
+        "17",
+        0
+      ],
       "filename_prefix": "digital_avatar_lookbook"
     },
     "_meta": {
       "title": "Stage 4: Save Avatar Lookbook Asset",
       "ecom_param": "output_asset"
+    }
+  },
+  "19": {
+    "inputs": {
+      "brand_name": "Ecom Studio Demo",
+      "campaign_brief": "{{CAMPAIGN_BRIEF}}, {{LIGHTING_PROMPT}}",
+      "visual_tone": "full-body premium fashion lookbook, natural fabric drape, consistent studio lighting and realistic proportions",
+      "brand_colors": "preserve the source garment color, pattern, print and material",
+      "hard_constraints": "preserve garment construction and fit; preserve the approved avatar pose and proportions; avoid extra limbs, distorted hands and altered logos"
+    },
+    "class_type": "EcomBrandPrompt",
+    "_meta": {
+      "title": "Ecom Studio: Brand Prompt Composer",
+      "ecom_param": "brand_prompt"
+    }
+  },
+  "20": {
+    "class_type": "IPAdapterModelLoader",
+    "inputs": {
+      "ipadapter_file": "ip-adapter-plus_sdxl_vit-h.safetensors"
+    },
+    "_meta": {
+      "title": "Load SDXL IP-Adapter Plus Weights"
     }
   }
 }

@@ -1,142 +1,69 @@
-# ComfyUI Production Workflows
+# ComfyUI workflow graphs
 
-All workflows in this directory are stored in **ComfyUI API-format JSON** so they can be parameterized, hashed for provenance, and submitted directly to `POST /prompt` by `ecom_comfy.comfy_client.ComfyClient`.
+The JSON files in this directory use ComfyUI API format: each node has a `class_type` and an `inputs` object. The Python client loads, patches and submits these graphs.
 
-## Parameterization Contract (`_meta.ecom_param`)
+## Workflow summary
 
-`patch_workflow()` locates dynamic parameters via `_meta.ecom_param` annotations (with `class_type` fallback for custom graphs):
+| File | Graph shape | Output |
+| --- | --- | --- |
+| `01_campaign_relocation.json` | Load studio image → BiRefNet mask → Canny/ControlNet-guided inpainting → composite and upscale | Campaign still |
+| `02_digital_avatar_lookbook.json` | Load garment + avatar + masks → IP-Adapter + OpenPose ControlNet → inpaint and upscale | Lookbook still |
+| `03_motion_from_stills.json` | Load hero still → EcomCameraMotion → Video Helper Suite | H.264 MP4 in live ComfyUI mode |
 
-| `_meta.ecom_param` | Patched Input Keys | Description |
-| :--- | :--- | :--- |
-| `input_image` | `inputs.image` | Uploaded studio reference garment image |
-| `prompt` | `inputs.text` | Replaces `{{CAMPAIGN_BRIEF}}` and `{{LIGHTING_PROMPT}}` |
-| `negative_prompt` | `inputs.text` | Optional override for guardrail negative prompts |
-| `lighting_preset` | `inputs.lighting_preset`, `color_temperature_k`, `intensity`, `light_direction` | Standardized lighting rig metadata |
-| `seed` | `inputs.seed` / `inputs.noise_seed` | Deterministic sampling seed |
-| `output_asset` | `inputs.filename_prefix` | Output naming convention (`{sku_id}_{workflow_name}`) |
+## Dynamic input contract
 
----
+The Python patcher uses the `_meta.ecom_param` field to find parameters. It only updates nodes explicitly tagged for the relevant input.
 
-## 1. `01_campaign_relocation.json` — Studio-to-Location Campaign Relighting
+| Tag | Node input | Behavior |
+| --- | --- | --- |
+| `input_image` | `inputs.image` | Replaced with the uploaded catalog image name |
+| `brand_prompt` | `inputs.campaign_brief` | Campaign brief and selected lighting description are inserted into the repository custom node |
+| `prompt` | `inputs.text` | A linked positive prompt is preserved; a plain text template can be rendered |
+| `negative_prompt` | `inputs.text` | Optional negative-prompt override |
+| `seed` | `inputs.seed` / `inputs.noise_seed` | Replaced with the deterministic seed |
+| `output_asset` | `inputs.filename_prefix` | Set to the SKU/workflow output prefix |
 
-Relocates a studio garment shot into an editorial campaign environment while locking original garment pixels and seams.
+A node-link pair such as `["18", 0]` must remain a ComfyUI link. Replacing it with a string would break the graph.
 
-```mermaid
-flowchart LR
-    subgraph S1["Stage 1: Segmentation"]
-        N2["2: LoadImage (input_image)"] --> N3["3: BiRefNetSegmentation"]
-        N3 --> N4["4: InvertMask"]
-    end
+## 1. Campaign relocation
 
-    subgraph S2["Stage 2: Relighting & Inpainting"]
-        N1["1: CheckpointLoaderSimple"] --> N5["5: CLIPTextEncode (prompt)"]
-        N1 --> N6["6: CLIPTextEncode (negative_prompt)"]
-        N5 --> N7["7: ICLightRelightConditioning (lighting_preset)"]
-        N6 --> N7
-        N3 --> N7
-        N2 --> N8["8: VAEEncodeForInpaint"]
-        N4 --> N8
-    end
+`01_campaign_relocation.json` uses the uploaded studio still as the source, estimates a foreground mask with the upstream `BiRefNetRMBG` node from ComfyUI-RMBG (model `BiRefNet-general`), and uses Canny edges with ControlNet to guide the inpainted scene. The original source is composited back through the garment mask before upscaling, reducing the risk of changing the product region.
 
-    subgraph S3["Stage 3: ControlNet & Sampling"]
-        N2 --> N9["9: CannyEdgePreprocessor"]
-        N10["10: ControlNetLoader (Canny)"] --> N11["11: ControlNetApplyAdvanced"]
-        N7 --> N11
-        N9 --> N11
-        N11 --> N12["12: KSampler (seed)"]
-        N8 --> N12
-    end
+The graph contains an `EcomBrandPrompt` node (ID `18`) connected to the positive `CLIPTextEncode` node (ID `5`). The Python patcher updates the tagged input image, brand brief, seed and output prefix.
 
-    subgraph S4["Stage 4: Compositing & Upscale"]
-        N12 --> N13["13: VAEDecode"]
-        N13 --> N14["14: ImageCompositeMasked"]
-        N2 --> N14
-        N3 --> N14
-        N15["15: UpscaleModelLoader"] --> N16["16: ImageUpscaleWithModel"]
-        N14 --> N16
-        N16 --> N17["17: SaveImage (output_asset)"]
-    end
-```
+## 2. Digital avatar lookbook
 
----
+`02_digital_avatar_lookbook.json` takes four separately managed image inputs:
 
-## 2. `02_digital_avatar_lookbook.json` — Consented Digital Avatar Try-On
+- Node `2`: uploaded catalog garment reference (patched by the Python client).
+- Node `3`: `consented_avatar_base.png` pose plate.
+- Node `4`: `garment_alpha_mask.png`.
+- Node `5`: `avatar_tryon_mask.png`.
 
-Transfers a studio garment onto a consented digital avatar plate while preserving avatar pose and garment fabric drape.
+The graph applies SDXL IP-Adapter Plus to the garment reference and OpenPose ControlNet to the approved avatar pose. It then samples an inpainted composition and upscales the still.
+
+The graph contains an `EcomBrandPrompt` node (ID `19`) connected to the positive `CLIPTextEncode` node (ID `6`). The three avatar/mask files are external inputs and are not included in the repository. Use only a pose plate with a documented permission scope.
+
+## 3. Motion from stills
+
+`03_motion_from_stills.json` is intentionally simple:
 
 ```mermaid
 flowchart LR
-    subgraph S1["Stage 1: Dual Segmentation"]
-        N2["2: LoadImage Garment (input_image)"] --> N4["4: SAM2GarmentSegment (Garment)"]
-        N3["3: LoadImage Avatar Plate"] --> N5["5: SAM2GarmentSegment (Avatar Region)"]
-    end
-
-    subgraph S2["Stage 2: Relighting & Garment Transfer"]
-        N1["1: CheckpointLoaderSimple"] --> N6["6: CLIPTextEncode (prompt)"]
-        N1 --> N7["7: CLIPTextEncode (negative_prompt)"]
-        N6 --> N8["8: ICLightRelightConditioning (lighting_preset)"]
-        N7 --> N8
-        N4 --> N8
-        N1 --> N9["9: IPAdapterGarmentTransfer"]
-        N4 --> N9
-        N3 --> N10["10: VAEEncodeForInpaint"]
-        N5 --> N10
-    end
-
-    subgraph S3["Stage 3: Pose ControlNet & Sampling"]
-        N3 --> N11["11: OpenposePreprocessor"]
-        N12["12: ControlNetLoader (OpenPose)"] --> N13["13: ControlNetApplyAdvanced"]
-        N8 --> N13
-        N11 --> N13
-        N9 --> N14["14: KSampler (seed)"]
-        N13 --> N14
-        N10 --> N14
-    end
-
-    subgraph S4["Stage 4: Decode & Upscale"]
-        N14 --> N15["15: VAEDecode"]
-        N16["16: UpscaleModelLoader"] --> N17["17: ImageUpscaleWithModel"]
-        N15 --> N17
-        N17 --> N18["18: SaveImage (output_asset)"]
-    end
+    A["LoadImage"] --> B["EcomCameraMotion<br/>48 frames, eased pan + zoom"]
+    B --> C["VHS_VideoCombine<br/>H.264 MP4"]
 ```
 
----
+This is **deterministic camera movement** applied to a still. It is not a latent video model, frame interpolation or generative motion synthesis. The separate mock client writes animated WebP assets for offline pipeline testing; live ComfyUI uses the configured Video Helper Suite MP4 export node.
 
-## 3. `03_motion_from_stills.json` — E-Commerce PDP Motion from Hero Still
+## Validation checklist
 
-Animates a hero studio still into a smooth looping PDP clip using Depth ControlNet + AnimateDiff + RIFE frame interpolation.
+1. Run `ecom-comfy run --dry-run` with the sample catalog and demo consent registry.
+2. Start a pinned ComfyUI version with all required custom nodes installed.
+3. Open each workflow in the UI and resolve any missing or renamed node class.
+4. Validate the campaign graph with a test garment and inspect mask boundaries.
+5. Validate the avatar graph with the approved pose plate and both prepared masks.
+6. Validate the motion graph and inspect its exported frame rate, duration and MP4 encoding.
+7. Save the exact ComfyUI/node-pack versions and model hashes used for a verified live run.
 
-```mermaid
-flowchart LR
-    subgraph S1["Stage 1: Segmentation"]
-        N2["2: LoadImage Hero Still (input_image)"] --> N3["3: BiRefNetSegmentation"]
-    end
-
-    subgraph S2["Stage 2: Temporal Relighting"]
-        N1["1: CheckpointLoaderSimple"] --> N4["4: CLIPTextEncode (prompt)"]
-        N1 --> N5["5: CLIPTextEncode (negative_prompt)"]
-        N4 --> N6["6: ICLightRelightConditioning (lighting_preset)"]
-        N5 --> N6
-        N3 --> N6
-    end
-
-    subgraph S3["Stage 3: Depth ControlNet & AnimateDiff"]
-        N7["7: ADE_LoadAnimateDiffModel"] --> N8["8: ADE_ApplyAnimateDiffModelSimple"]
-        N1 --> N8
-        N2 --> N9["9: DepthAnythingPreprocessor"]
-        N10["10: ControlNetLoader (Depth)"] --> N11["11: ControlNetApplyAdvanced"]
-        N6 --> N11
-        N9 --> N11
-        N2 --> N12["12: VAEEncode"] --> N13["13: RepeatLatentBatch (16 frames)"]
-        N8 --> N14["14: KSampler (seed)"]
-        N11 --> N14
-        N13 --> N14
-    end
-
-    subgraph S4["Stage 4: Decode, Interpolate & Video Export"]
-        N14 --> N15["15: VAEDecode"]
-        N15 --> N16["16: RIFE_VFI (2x Interpolation)"]
-        N16 --> N17["17: VHS_VideoCombine (output_asset)"]
-    end
-```
+The local JSON graphs and offline tests do not certify compatibility with every ComfyUI or third-party node-pack version.

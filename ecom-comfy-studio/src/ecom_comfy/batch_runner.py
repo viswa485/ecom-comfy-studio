@@ -6,23 +6,29 @@ import asyncio
 import csv
 import json
 import logging
+import time
 from pathlib import Path
 from typing import Annotated
 
 import typer
+from PIL import Image
 from pydantic import BaseModel, Field
 from rich.console import Console
 from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
 from rich.table import Table
 
 from ecom_comfy.comfy_client import ComfyClient, load_workflow
+from ecom_comfy.consent import verify_consent, workflow_consent_purpose
 from ecom_comfy.models import CatalogItem, LightingPresetName, QADecision
-from ecom_comfy.provenance import (
-    build_provenance_manifest,
-    is_consent_verified,
-    write_provenance_manifest,
-)
+from ecom_comfy.provenance import build_provenance_manifest, write_provenance_manifest
 from ecom_comfy.qa_gate import QAThresholds, evaluate_asset, write_qa_report
+from ecom_comfy.segmentation import (
+    MODEL_CONFIGS,
+    load_binary_mask,
+    refine_mask_file,
+    run_live_segmentation_benchmark,
+    write_benchmark_markdown,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +58,10 @@ class BatchAssetSummary(BaseModel):
     ssim_garment: float
     color_histogram_delta: float
     consent_verified: bool
+    segmentation_model: str | None = None
+    segmentation_mask_path: str | None = None
     attempts: int = 1
+    duration_seconds: float = Field(default=0.0, ge=0.0)
     qa_report_path: str
     provenance_path: str
 
@@ -74,6 +83,8 @@ class BatchRunSummary(BaseModel):
     total_jobs: int
     total_assets: int
     failed_jobs: int = 0
+    duration_seconds: float = Field(default=0.0, ge=0.0)
+    jobs_per_minute: float = Field(default=0.0, ge=0.0)
     counts_by_decision: dict[str, int]
     assets: list[BatchAssetSummary]
     errors: list[BatchErrorSummary] = Field(default_factory=list)
@@ -120,6 +131,21 @@ def load_catalog_csv(csv_path: Path) -> list[CatalogItem]:
                     model_consent_id=(row.get("model_consent_id") or "").strip(),
                 )
             )
+    if not items:
+        raise ValueError(f"Catalog CSV contains no data rows: {csv_path}")
+
+    seen_skus: set[str] = set()
+    duplicates: set[str] = set()
+    for item in items:
+        normalized_sku = item.sku_id.casefold()
+        if normalized_sku in seen_skus:
+            duplicates.add(item.sku_id)
+        seen_skus.add(normalized_sku)
+    if duplicates:
+        raise ValueError(
+            "Catalog CSV contains duplicate SKU identifiers (case-insensitive): "
+            + ", ".join(sorted(duplicates))
+        )
     return items
 
 
@@ -154,31 +180,96 @@ def validate_batch_inputs(
     workflows_dir: Path,
     selected_workflows: list[str] | None = None,
     require_consent: bool = False,
+    consent_registry_path: Path | None = None,
+    segmentation_mask_dir: Path | None = None,
 ) -> tuple[list[CatalogItem], list[Path]]:
     """Validate CSV rows, studio image paths, workflow JSONs, and consent policy."""
     catalog_items = load_catalog_csv(csv_path)
     workflow_paths = discover_workflows(workflows_dir, selected_workflows)
 
+    if segmentation_mask_dir is not None:
+        if not segmentation_mask_dir.is_dir():
+            raise FileNotFoundError(
+                f"Segmentation mask directory not found: {segmentation_mask_dir}"
+            )
+        missing_masks = [
+            f"{item.sku_id} ({segmentation_mask_dir / (item.sku_id + '.png')})"
+            for item in catalog_items
+            if not (segmentation_mask_dir / f"{item.sku_id}.png").is_file()
+        ]
+        if missing_masks:
+            raise FileNotFoundError(
+                "Missing segmentation mask(s): " + ", ".join(missing_masks)
+            )
+        invalid_masks: list[str] = []
+        for item in catalog_items:
+            mask_path = segmentation_mask_dir / f"{item.sku_id}.png"
+            try:
+                mask = load_binary_mask(mask_path)
+                if not mask.any():
+                    invalid_masks.append(f"{item.sku_id} ({mask_path}: empty mask)")
+                    continue
+                if item.studio_image_path.is_file():
+                    with Image.open(item.studio_image_path) as source_image:
+                        expected_shape = (source_image.height, source_image.width)
+                    if mask.shape != expected_shape:
+                        invalid_masks.append(
+                            f"{item.sku_id} ({mask_path}: dimensions {mask.shape} "
+                            f"do not match source image {expected_shape})"
+                        )
+            except (OSError, ValueError) as exc:
+                invalid_masks.append(f"{item.sku_id} ({mask_path}: {exc})")
+        if invalid_masks:
+            raise ValueError(
+                "Invalid segmentation mask(s): " + "; ".join(invalid_masks)
+            )
+
     missing_images = [
         f"{item.sku_id} ({item.studio_image_path})"
         for item in catalog_items
-        if not item.studio_image_path.exists()
+        if not item.studio_image_path.is_file()
     ]
     if missing_images:
         raise FileNotFoundError(
             f"Missing studio image file(s): {', '.join(missing_images)}"
         )
 
+    invalid_images: list[str] = []
+    for item in catalog_items:
+        try:
+            with Image.open(item.studio_image_path) as source_image:
+                source_image.verify()
+        except (OSError, ValueError) as exc:
+            invalid_images.append(f"{item.sku_id} ({item.studio_image_path}: {exc})")
+    if invalid_images:
+        raise ValueError(
+            "Invalid studio image file(s): " + "; ".join(invalid_images)
+        )
+
     for wf_path in workflow_paths:
         load_workflow(wf_path)
 
     if require_consent:
-        unverified = [
-            item.sku_id for item in catalog_items if not is_consent_verified(item.model_consent_id)
-        ]
+        if consent_registry_path is None:
+            raise ValueError(
+                "--require-consent needs --consent-registry; an ID string alone "
+                "is not proof of consent"
+            )
+        unverified: list[str] = []
+        for item in catalog_items:
+            for wf_path in workflow_paths:
+                purpose = workflow_consent_purpose(wf_path.stem)
+                result = verify_consent(
+                    item.model_consent_id,
+                    registry_path=consent_registry_path,
+                    sku_id=item.sku_id,
+                    purpose=purpose,
+                )
+                if not result.verified:
+                    unverified.append(f"{item.sku_id}/{wf_path.stem} ({result.reason})")
         if unverified:
             raise ValueError(
-                f"Missing verified model_consent_id for SKU(s): {', '.join(unverified)}"
+                "Consent verification failed for: " + "; ".join(unverified)
             )
 
     return catalog_items, workflow_paths
@@ -197,6 +288,9 @@ async def run_batch_async(
     concurrency: int = 4,
     max_retries: int = 1,
     require_consent: bool = False,
+    consent_registry_path: Path | None = None,
+    segmentation_mask_dir: Path | None = None,
+    segmentation_model: str = "external_comfyui_mask",
     thresholds: QAThresholds | None = None,
     show_progress: bool = False,
 ) -> BatchRunSummary:
@@ -206,8 +300,11 @@ async def run_batch_async(
         workflows_dir=workflows_dir,
         selected_workflows=selected_workflows,
         require_consent=require_consent,
+        consent_registry_path=consent_registry_path,
+        segmentation_mask_dir=segmentation_mask_dir,
     )
     qa_cfg = thresholds or QAThresholds()
+    batch_started = time.perf_counter()
     output_dir.mkdir(parents=True, exist_ok=True)
 
     semaphore = asyncio.Semaphore(max(1, concurrency))
@@ -236,10 +333,15 @@ async def run_batch_async(
                 wf_path: Path,
             ) -> list[BatchAssetSummary]:
                 async with semaphore:
+                    job_started = time.perf_counter()
                     job_dir = output_dir / item.sku_id / wf_path.stem
                     prompt = (
                         f"{item.product_category} fashion product photography, "
                         f"{item.campaign_brief}"
+                    )
+                    segmentation_mask_path = (
+                        segmentation_mask_dir / f"{item.sku_id}.png"
+                        if segmentation_mask_dir is not None else None
                     )
                     max_attempts = max(1, 1 + max_retries)
                     try:
@@ -259,12 +361,17 @@ async def run_batch_async(
                                 output_dir=job_dir,
                                 filename_prefix=f"{item.sku_id}_{wf_path.stem}",
                             )
+                            if not exec_res.output_files:
+                                raise RuntimeError(
+                                    "ComfyUI execution completed without producing output files"
+                                )
                             reports = [
                                 evaluate_asset(
                                     sku_id=item.sku_id,
                                     workflow_name=wf_path.stem,
                                     reference_image_path=item.studio_image_path,
                                     generated_asset_path=asset_path,
+                                    mask_path=segmentation_mask_path,
                                     thresholds=qa_cfg,
                                 )
                                 for asset_path in exec_res.output_files
@@ -283,7 +390,10 @@ async def run_batch_async(
                                 max_attempts,
                             )
 
-                        assert final_exec is not None
+                        if final_exec is None or not final_reports:
+                            raise RuntimeError(
+                                "Workflow produced no QA-evaluable assets after execution"
+                            )
                         results: list[BatchAssetSummary] = []
                         for asset_path, qa_report in zip(
                             final_exec.output_files, final_reports, strict=True
@@ -298,6 +408,14 @@ async def run_batch_async(
                                 execution_result=final_exec,
                                 output_asset_path=asset_path,
                                 qa_report=qa_report,
+                                consent_registry_path=consent_registry_path,
+                                consent_purpose=workflow_consent_purpose(wf_path.stem),
+                                segmentation_mask_path=segmentation_mask_path,
+                                segmentation_model=(
+                                    segmentation_model
+                                    if segmentation_mask_path is not None
+                                    else None
+                                ),
                             )
                             prov_path = write_provenance_manifest(
                                 manifest,
@@ -312,7 +430,18 @@ async def run_batch_async(
                                     ssim_garment=qa_report.metrics.ssim_garment,
                                     color_histogram_delta=qa_report.metrics.color_histogram_delta,
                                     consent_verified=manifest.consent_verified,
+                                    segmentation_model=(
+                                        segmentation_model
+                                        if segmentation_mask_path is not None
+                                        else None
+                                    ),
+                                    segmentation_mask_path=(
+                                        str(segmentation_mask_path)
+                                        if segmentation_mask_path is not None
+                                        else None
+                                    ),
                                     attempts=attempts_used,
+                                    duration_seconds=round(time.perf_counter() - job_started, 3),
                                     qa_report_path=str(qa_path),
                                     provenance_path=str(prov_path),
                                 )
@@ -347,6 +476,7 @@ async def run_batch_async(
     for entry in asset_summaries:
         counts[entry.qa_decision.value] += 1
 
+    elapsed_seconds = max(0.0, time.perf_counter() - batch_started)
     summary = BatchRunSummary(
         catalog_csv=str(csv_path),
         mock_mode=mock,
@@ -354,6 +484,9 @@ async def run_batch_async(
         total_jobs=total_jobs,
         total_assets=len(asset_summaries),
         failed_jobs=len(job_errors),
+        duration_seconds=round(elapsed_seconds, 3),
+        jobs_per_minute=round(total_jobs / (elapsed_seconds / 60.0), 2)
+        if elapsed_seconds > 0 else 0.0,
         counts_by_decision=counts,
         assets=asset_summaries,
         errors=job_errors,
@@ -456,9 +589,39 @@ def run(
         bool,
         typer.Option(
             "--require-consent",
-            help="Abort if any catalog row lacks a verified model_consent_id.",
+            help="Abort unless each SKU/workflow has a valid registry-backed consent record.",
         ),
     ] = False,
+    consent_registry_path: Annotated[
+        Path | None,
+        typer.Option(
+            "--consent-registry",
+            help=(
+                "JSON consent registry. Required with --require-consent; "
+                "no ID-only fallback exists."
+            ),
+        ),
+    ] = None,
+    segmentation_mask_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--segmentation-mask-dir",
+            help=(
+                "Optional folder with one validated <sku_id>.png garment mask per SKU. "
+                "Used by visual QA instead of the heuristic mask."
+            ),
+        ),
+    ] = None,
+    segmentation_model: Annotated[
+        str,
+        typer.Option(
+            "--segmentation-model",
+            help=(
+                "Model/source label recorded in provenance when an external mask "
+                "directory is supplied."
+            ),
+        ),
+    ] = "external_comfyui_mask",
     ssim_pass_min: Annotated[
         float,
         typer.Option("--ssim-pass-min", help="Minimum masked garment SSIM for PASS."),
@@ -467,6 +630,20 @@ def run(
         float,
         typer.Option("--color-delta-pass-max", help="Maximum garment color delta for PASS."),
     ] = 0.15,
+    sharpness_ratio_retry_min: Annotated[
+        float,
+        typer.Option(
+            "--sharpness-ratio-retry-min",
+            help="Minimum generated/reference sharpness ratio before retry.",
+        ),
+    ] = 0.55,
+    sharpness_ratio_review_min: Annotated[
+        float,
+        typer.Option(
+            "--sharpness-ratio-review-min",
+            help="Sharpness ratio below this level requires human review.",
+        ),
+    ] = 0.25,
     log_level: Annotated[
         str,
         typer.Option("--log-level", help="Logging verbosity (DEBUG, INFO, WARNING, ERROR)."),
@@ -484,6 +661,8 @@ def run(
             workflows_dir=workflows_dir,
             selected_workflows=workflow,
             require_consent=require_consent,
+            consent_registry_path=consent_registry_path,
+            segmentation_mask_dir=segmentation_mask_dir,
         )
         console.print(
             f"[green]Dry-run OK:[/green] {len(items)} SKU(s), "
@@ -494,6 +673,8 @@ def run(
     thresholds = QAThresholds(
         ssim_pass_min=ssim_pass_min,
         color_delta_pass_max=color_delta_pass_max,
+        sharpness_ratio_retry_min=sharpness_ratio_retry_min,
+        sharpness_ratio_review_min=sharpness_ratio_review_min,
     )
     summary = asyncio.run(
         run_batch_async(
@@ -508,6 +689,9 @@ def run(
             concurrency=concurrency,
             max_retries=max_retries,
             require_consent=require_consent,
+            consent_registry_path=consent_registry_path,
+            segmentation_mask_dir=segmentation_mask_dir,
+            segmentation_model=segmentation_model,
             thresholds=thresholds,
             show_progress=True,
         )
@@ -515,6 +699,150 @@ def run(
     _render_summary_table(summary)
     if summary.failed_jobs > 0:
         raise typer.Exit(code=1)
+
+
+@app.command("benchmark-segmentation")
+def benchmark_segmentation(
+    images_dir: Annotated[
+        Path,
+        typer.Option("--images-dir", help="Directory of product images to benchmark."),
+    ],
+    ground_truth_dir: Annotated[
+        Path,
+        typer.Option("--ground-truth-dir", help="Directory of manually annotated mask PNGs."),
+    ],
+    workflow_dir: Annotated[
+        Path,
+        typer.Option(
+            "--workflow-dir",
+            help="Directory containing the three segmentation API workflows.",
+        ),
+    ] = Path("workflows/segmentation"),
+    output_dir: Annotated[
+        Path,
+        typer.Option("--output-dir", help="Directory for masks and benchmark reports."),
+    ] = Path("outputs/segmentation-benchmark"),
+    comfy_url: Annotated[
+        str,
+        typer.Option("--comfy-url", help="Live ComfyUI server URL; mock mode is not supported."),
+    ] = "http://127.0.0.1:8188",
+    timeout_seconds: Annotated[
+        float,
+        typer.Option("--timeout-seconds", min=1.0, help="Per-workflow execution timeout."),
+    ] = 600.0,
+    boundary_tolerance_px: Annotated[
+        int,
+        typer.Option(
+            "--boundary-tolerance-px",
+            min=0,
+            help="Boundary F1 matching tolerance in pixels.",
+        ),
+    ] = 2,
+    model: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--model",
+            help="Model id to run; repeat to select multiple. Defaults to all three.",
+        ),
+    ] = None,
+) -> None:
+    """Run a live, labelled comparison of ComfyUI garment-segmentation models."""
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    selected = model or list(MODEL_CONFIGS)
+    unknown = sorted(set(selected) - set(MODEL_CONFIGS))
+    if unknown:
+        raise typer.BadParameter(f"Unknown model id(s): {', '.join(unknown)}")
+    report = asyncio.run(
+        run_live_segmentation_benchmark(
+            images_dir=images_dir,
+            ground_truth_dir=ground_truth_dir,
+            workflow_dir=workflow_dir,
+            output_dir=output_dir,
+            comfy_url=comfy_url,
+            timeout_seconds=timeout_seconds,
+            boundary_tolerance_px=boundary_tolerance_px,
+            model_ids=selected,
+        )
+    )
+    markdown_path = write_benchmark_markdown(
+        report, output_dir / "segmentation-benchmark.md"
+    )
+    console.print(f"Benchmark JSON: {output_dir / 'segmentation-benchmark.json'}")
+    console.print(f"Benchmark CSV: {output_dir / 'segmentation-benchmark.csv'}")
+    console.print(f"Summary: {markdown_path}")
+    if not report["benchmark"]["comparison_balanced"]:
+        console.print("[red]Comparison incomplete: no overall model ranking was produced.[/red]")
+        raise typer.Exit(code=1)
+    for result in sorted(report["models"], key=lambda item: item.get("rank", 999)):
+        console.print(
+            f"{result.get('rank')}. {result['display_name']}: "
+            f"IoU={result['mean_iou']:.4f}, Dice={result['mean_dice']:.4f}, "
+            f"p50={result['median_inference_seconds']}s"
+        )
+
+
+@app.command("refine-mask")
+def refine_mask(
+    input_path: Annotated[
+        Path,
+        typer.Option("--input", help="Input grayscale or RGB mask image."),
+    ],
+    output_path: Annotated[
+        Path,
+        typer.Option("--output", help="Output 8-bit PNG mask path."),
+    ],
+    min_component_area: Annotated[
+        int,
+        typer.Option(
+            "--min-component-area",
+            min=0,
+            help="Remove foreground components smaller than this many pixels.",
+        ),
+    ] = 64,
+    max_hole_area: Annotated[
+        int,
+        typer.Option(
+            "--max-hole-area",
+            min=0,
+            help="Fill enclosed background holes no larger than this many pixels.",
+        ),
+    ] = 64,
+    open_kernel_size: Annotated[
+        int,
+        typer.Option(
+            "--open-kernel-size",
+            min=0,
+            help="Odd morphology opening kernel size; 0 disables.",
+        ),
+    ] = 0,
+    close_kernel_size: Annotated[
+        int,
+        typer.Option(
+            "--close-kernel-size",
+            min=0,
+            help="Odd morphology closing kernel size; 0 disables.",
+        ),
+    ] = 3,
+    feather_radius: Annotated[
+        float,
+        typer.Option(
+            "--feather-radius",
+            min=0.0,
+            help="Gaussian feather radius in pixels; 0 keeps a hard edge.",
+        ),
+    ] = 0.0,
+) -> None:
+    """Clean a segmentation mask by removing speckles and filling small holes."""
+    path = refine_mask_file(
+        input_path,
+        output_path,
+        min_component_area=min_component_area,
+        max_hole_area=max_hole_area,
+        open_kernel_size=open_kernel_size,
+        close_kernel_size=close_kernel_size,
+        feather_radius=feather_radius,
+    )
+    console.print(f"Refined mask saved to: {path}")
 
 
 def main() -> None:

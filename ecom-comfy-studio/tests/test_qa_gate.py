@@ -48,7 +48,7 @@ def test_qa_gate_pass_on_faithful_output(
     assert loaded["decision"] == "PASS"
 
 
-def test_qa_gate_retry_on_low_resolution_or_moderate_ssim_drop(
+def test_qa_gate_escalates_low_resolution_with_severe_sharpness_loss(
     sample_studio_image: Path,
     tmp_path: Path,
 ) -> None:
@@ -64,7 +64,9 @@ def test_qa_gate_retry_on_low_resolution_or_moderate_ssim_drop(
         reference_image_path=sample_studio_image,
         generated_asset_path=low_res_path,
     )
-    assert report.decision == QADecision.RETRY
+    # The low-res render also loses significant sharpness, so the conservative gate
+    # escalates it for human review rather than automatically retrying it.
+    assert report.decision == QADecision.HUMAN_REVIEW
     assert report.metrics.resolution_ok is False
     assert any("resolution" in r.lower() for r in report.reasons)
 
@@ -115,3 +117,92 @@ def test_qa_thresholds_rejects_inverted_bounds() -> None:
 
     with pytest.raises(ValueError, match="color_delta_pass_max"):
         QAThresholds(color_delta_pass_max=0.40, color_delta_retry_max=0.20)
+
+
+
+def test_qa_gate_uses_sharpness_and_mask_reliability() -> None:
+    base = QAMetrics(
+        ssim_garment=0.95,
+        color_histogram_delta=0.05,
+        garment_mask_coverage=0.35,
+        output_width=640,
+        output_height=800,
+        reference_width=640,
+        reference_height=800,
+        aspect_ratio_delta=0.0,
+        sharpness_ratio=0.40,
+        resolution_ok=True,
+        aspect_ratio_ok=True,
+    )
+    decision, reasons = classify_qa_metrics(base, QAThresholds())
+    assert decision == QADecision.RETRY
+    assert any("sharpness ratio" in reason.lower() for reason in reasons)
+
+    too_blurry = base.model_copy(update={"sharpness_ratio": 0.10})
+    decision, _ = classify_qa_metrics(too_blurry, QAThresholds())
+    assert decision == QADecision.HUMAN_REVIEW
+
+    unreliable_mask = base.model_copy(update={"garment_mask_coverage": 0.01})
+    decision, reasons = classify_qa_metrics(unreliable_mask, QAThresholds())
+    assert decision == QADecision.HUMAN_REVIEW
+    assert any("mask coverage" in reason.lower() for reason in reasons)
+
+
+def test_qa_uses_supplied_mask_and_fails_closed_on_empty_mask(
+    sample_studio_image: Path,
+    tmp_path: Path,
+) -> None:
+    with Image.open(sample_studio_image) as image:
+        source = np.asarray(image.convert("RGB"), dtype=np.uint8)
+    mask = np.zeros(source.shape[:2], dtype=np.uint8)
+    mask[160:680, 150:490] = 255
+    mask_path = tmp_path / "garment-mask.png"
+    Image.fromarray(mask, mode="L").save(mask_path)
+    output_path = tmp_path / "same.png"
+    Image.fromarray(source, mode="RGB").save(output_path)
+
+    report = evaluate_asset(
+        sku_id="SKU-MASK-01",
+        workflow_name="segmentation-test",
+        reference_image_path=sample_studio_image,
+        generated_asset_path=output_path,
+        mask_path=mask_path,
+    )
+    assert report.garment_mask_path == str(mask_path)
+    assert report.garment_mask_source == "provided_segmentation"
+    assert report.metrics.garment_mask_coverage > 0.0
+
+    empty_path = tmp_path / "empty-mask.png"
+    Image.fromarray(np.zeros_like(mask), mode="L").save(empty_path)
+    import pytest
+
+    with pytest.raises(ValueError, match="mask is empty"):
+        evaluate_asset(
+            sku_id="SKU-MASK-02",
+            workflow_name="segmentation-test",
+            reference_image_path=sample_studio_image,
+            generated_asset_path=output_path,
+            mask_path=empty_path,
+        )
+
+
+def test_qa_rejects_supplied_mask_with_wrong_dimensions(
+    sample_studio_image: Path,
+    tmp_path: Path,
+) -> None:
+    import pytest
+
+    with Image.open(sample_studio_image) as source:
+        width, height = source.size
+    wrong_size_mask = tmp_path / "wrong-size-mask.png"
+    Image.fromarray(np.ones((height // 2, width // 2), dtype=np.uint8) * 255).save(
+        wrong_size_mask
+    )
+    with pytest.raises(ValueError, match="do not match reference image dimensions"):
+        evaluate_asset(
+            sku_id="SKU-MASK-DIM",
+            workflow_name="segmentation-test",
+            reference_image_path=sample_studio_image,
+            generated_asset_path=sample_studio_image,
+            mask_path=wrong_size_mask,
+        )

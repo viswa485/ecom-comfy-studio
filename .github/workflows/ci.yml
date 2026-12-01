@@ -1,0 +1,73 @@
+name: Python CI
+
+on:
+  push:
+    paths:
+      - "ecom-comfy-studio/**"
+      - ".github/workflows/ci.yml"
+  pull_request:
+    paths:
+      - "ecom-comfy-studio/**"
+      - ".github/workflows/ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ecom-comfy-studio
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install project and development dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Run test suite
+        run: python -m pytest -q
+
+      - name: Check CLI command registration
+        run: |
+          ecom-comfy --help
+          ecom-comfy run --help
+          ecom-comfy benchmark-segmentation --help
+          ecom-comfy refine-mask --help
+
+      - name: Lint
+        run: ruff check src tests custom_nodes
+
+      - name: Verify installed dependency consistency
+        run: python -m pip check
+
+      - name: Build wheel and source distribution
+        run: python -m build --sdist --wheel
+
+      - name: Validate sample catalog and workflow inputs
+        run: |
+          ecom-comfy run --dry-run             --csv data/catalog_sample.csv             --workflows-dir workflows             --require-consent             --consent-registry data/consent_registry.demo.json
+
+      - name: Execute deterministic mock batch
+        run: |
+          ecom-comfy run             --csv data/catalog_sample.csv             --workflows-dir workflows             --output-dir outputs/demo             --mock             --require-consent             --consent-registry data/consent_registry.demo.json             --lighting golden_hour             --seed 42
+
+      - name: Render screenshot from the run summary
+        run: |
+          python scripts/render_mock_run_screenshot.py             outputs/demo/batch_summary.json             docs/screenshots/mock-run-report.png
+
+      - name: Upload mock-run screenshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: ecom-comfy-studio-demo-screenshot
+          path: ecom-comfy-studio/docs/screenshots/mock-run-report.png
+          if-no-files-found: error
+          retention-days: 30

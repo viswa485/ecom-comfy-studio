@@ -1,67 +1,164 @@
-# `ecom-comfy-studio`
+# Ecom Comfy Studio — Application
 
-Production-ready Python 3.12 repository for scalable fashion e-commerce GenAI asset production orchestrated via **ComfyUI**.
+Python orchestration and ComfyUI API-format workflows for fashion e-commerce image generation and deterministic product-page motion.
 
-## Pipeline Architecture
+> **Status:** portfolio/reference implementation. Offline mock execution and the automated tests exercise the Python pipeline. Live ComfyUI, GPU performance and model-specific image quality are not verified here.
 
-```mermaid
-flowchart LR
-    CSV["data/catalog_sample.csv"] --> CLI["batch_runner.py (Typer CLI)"]
-    WF["workflows/*.json"] --> CLI
-    CLI --> CLIENT["comfy_client.py (REST + WS / --mock)"]
-    CLIENT --> ASSETS["Generated PNG / WebP Assets"]
-    ASSETS --> QA["qa_gate.py (Masked SSIM + HSV Delta)"]
-    QA -->|RETRY| CLIENT
-    QA -->|PASS / HUMAN_REVIEW| PROV["provenance.py (SHA-256 + Consent)"]
-    PROV --> OUT["outputs/ (Assets, .qa.json, .provenance.json, batch_summary.json)"]
+## Architecture
+
+The CLI treats ComfyUI as an execution service behind a Python control layer:
+
+```text
+Catalog CSV + source images
+          |
+          v
+   Catalog / workflow preflight
+          |
+          v
+  Optional registry consent gate
+          |
+          v
+  Async ComfyUI client (REST + WS)
+          |
+          v
+  Image / animated asset output
+          |
+          v
+   Visual QA + bounded retry
+          |
+          v
+  QA report + SHA-256 provenance
+          |
+          v
+       Human review
 ```
 
-## Core Modules
+See [the architecture notes](docs/architecture.md) for failure behavior and trust boundaries.
 
-- **[comfy_client.py](src/ecom_comfy/comfy_client.py)**: Async ComfyUI REST + WebSocket client (`ComfyClient`) with exponential-backoff HTTP retries, WebSocket timeout guards, progress callbacks, `/system_stats` health checks, workflow parameter patching (`_meta.ecom_param`), and deterministic `--mock` rendering.
-- **[batch_runner.py](src/ecom_comfy/batch_runner.py)**: Typer CLI reading `data/catalog_sample.csv`, validating inputs (`--dry-run`), running concurrent SKU × workflow jobs with automatic QA retries (`--max-retries`), per-job error isolation, and Rich progress/summary reporting.
-- **[qa_gate.py](src/ecom_comfy/qa_gate.py)**: Automated Visual QA evaluator using Pillow, NumPy, and OpenCV:
-  - Extracts a garment foreground mask on the studio reference shot.
-  - Computes **Gaussian-windowed masked SSIM**, **soft-binned HSV Bhattacharyya color delta**, **Laplacian sharpness ratio**, **minimum resolution**, and **aspect-ratio delta**.
-  - Classifies each asset as `PASS`, `RETRY`, or `HUMAN_REVIEW`.
-- **[provenance.py](src/ecom_comfy/provenance.py)**: Emits a compliance JSON manifest per asset (`workflow_hash`, `patched_workflow_hash`, `model_consent_id`, `consent_verified`, `seed`, UTC ISO-8601 `timestamp`, source/output SHA-256 digests, and `qa_metrics`).
-- **[workflows/](workflows/README.md)**: Three ComfyUI API-format workflows (`01_campaign_relocation.json`, `02_digital_avatar_lookbook.json`, `03_motion_from_stills.json`) documented with Mermaid node graphs.
+## Capabilities
 
-## Visual QA Decision Matrix
+### Python client and batch orchestration
 
-| Verdict | Masked SSIM | Masked Color Delta | Resolution & Aspect Ratio | Action |
-| :--- | :--- | :--- | :--- | :--- |
-| `PASS` | `>= 0.85` | `<= 0.15` | `>= 512x512`, AR delta `<= 5%` | Ready for CDN / PDP |
-| `RETRY` | `0.65 - 0.85` | `0.15 - 0.30` | Below min res or AR delta `5% - 25%` | Auto-retried with new seed |
-| `HUMAN_REVIEW` | `< 0.65` | `> 0.30` | AR delta `> 25%` | Escalated to creative QA |
+- Async ComfyUI REST and WebSocket execution client with progress handling and timeouts. Safe/idempotent HTTP operations are retried; generation submission is not automatically retried, to avoid duplicate jobs after an ambiguous network failure.
+- Retry handling for safe/idempotent transient HTTP operations; generation submission is not automatically retried after ambiguous failures, to avoid duplicate prompt jobs.
+- Parameterized workflow templates, repeatable seeds and filename prefixes.
+- Bounded SKU × workflow concurrency, per-job error isolation and configurable QA retries.
+- Deterministic `--mock` mode for offline execution without ComfyUI or a GPU.
+- Per-job and aggregate duration/throughput fields in the batch summary.
 
-## Quickstart (`uv` + Python 3.12)
+### Workflow graphs
+
+| File | Output intent | Main building blocks |
+| --- | --- | --- |
+| `01_campaign_relocation.json` | Editorial campaign still | BiRefNet segmentation, Canny/ControlNet, background inpainting, compositing and upscale |
+| `02_digital_avatar_lookbook.json` | Avatar lookbook still | SDXL IP-Adapter Plus, OpenPose ControlNet and prepared avatar/garment masks |
+| `03_motion_from_stills.json` | Product-page motion clip | `EcomCameraMotion` pan/zoom frames and `VHS_VideoCombine` H.264 MP4 export |
+
+The motion graph is **deterministic camera animation, not generative video**. The live ComfyUI graph exports MP4; the mock client emits an animated WebP to exercise the offline QA path.
+
+### Custom nodes
+
+The package in `custom_nodes/ecom_studio_nodes` implements five ComfyUI V1 nodes:
+
+- `EcomBrandPrompt` — combines brand tone, color direction and product constraints with the campaign brief.
+- `EcomSKUValidator` — validates a safe SKU and required campaign fields.
+- `EcomConsentRegistryGate` — checks consent ID, SKU, purpose, status and validity against registry JSON.
+- `EcomAssetReleaseGate` — requires QA PASS, verified consent and human approval.
+- `EcomCameraMotion` — creates a deterministic pan/zoom frame sequence with OpenCV.
+
+The brand-prompt node is integrated into the two still-image graphs. The motion graph does not use a diffusion prompt node.
+
+### Visual QA
+
+The QA report includes:
+
+- Garment-region masked SSIM proxy.
+- HSV histogram distance as a color-drift proxy.
+- Output resolution and aspect-ratio delta.
+- Laplacian-variance sharpness ratio.
+- Garment-mask coverage as a basic segmentation reliability indicator.
+
+Verdicts are `PASS`, `RETRY` or `HUMAN_REVIEW`. The classifier can escalate weak mask/sharpness evidence to human review. These are heuristic image-comparison metrics, not a trained garment-identity model.
+
+### Fashion segmentation benchmark
+
+Three workflow adapters integrate the upstream ComfyUI-RMBG classes `BiRefNetRMBG`, `ClothesSegment` and `FashionSegmentClothing`. Run `ecom-comfy benchmark-segmentation --help` for options. The benchmark uses manually annotated masks and reports IoU, Dice, precision, recall, boundary F1, inference latency and sampled VRAM. It deliberately does not support mock scoring.
+
+The `ecom-comfy refine-mask` command removes small foreground islands, fills small enclosed holes and optionally applies morphology/edge feathering. To use a labelled output mask during a normal batch run, pass `--segmentation-mask-dir` and `--segmentation-model` to `ecom-comfy run`. The mask directory must contain a non-empty PNG named `<sku_id>.png` for each SKU. QA and provenance reports retain mask source, model label and SHA-256 hash.
+
+Read [the benchmark guide](docs/segmentation-benchmark.md) before running comparisons. No result is meaningful without consistent manual annotations and a held-out test set.
+
+### Consent and provenance
+
+When `--require-consent` is enabled, the runner fails before generation unless each SKU/workflow pair has a valid registry record scoped by consent ID, SKU, purpose, status and timezone-aware validity window.
+
+Each asset gets a QA JSON report and provenance JSON manifest, including SHA-256 hashes for the source, output, workflow and supplied registry snapshot. The included `data/consent_registry.demo.json` is synthetic fixture data only; it is not legal evidence.
+
+### Human release gate
+
+Automated QA PASS does not make an asset publishable. The graph-level release node requires QA PASS, verified consent and a human approval input. A persistent authenticated review queue and publication/CDN integration are outside this repository.
+
+## Setup
+
+Requires Python 3.12 or newer:
 
 ```bash
-uv sync --extra dev
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -e ".[dev]"
 ```
 
-Validate catalog, images, workflows, and consent IDs without running generation:
+## Run modes
+
+### Validate only
 
 ```bash
-uv run ecom-comfy --dry-run --require-consent
+ecom-comfy run --dry-run --csv data/catalog_sample.csv --workflows-dir workflows --require-consent --consent-registry data/consent_registry.demo.json
 ```
 
-Run the full batch pipeline in deterministic `--mock` mode:
+### Deterministic mock batch
 
 ```bash
-uv run ecom-comfy --csv data/catalog_sample.csv --mock --lighting golden_hour --output-dir outputs
+ecom-comfy run --csv data/catalog_sample.csv --workflows-dir workflows --output-dir outputs/demo --mock --require-consent --consent-registry data/consent_registry.demo.json --lighting golden_hour --seed 42
 ```
 
-Run against a live ComfyUI GPU server:
+Mock mode creates deterministic synthetic assets from the source image. It exercises orchestration, QA, consent and provenance code; it does not run a diffusion model.
+
+### Test suite and lint
 
 ```bash
-uv run ecom-comfy --csv data/catalog_sample.csv --comfy-url http://127.0.0.1:8188 --lighting studio_softbox
+python -m pytest -q
+ruff check src tests
 ```
 
-Run tests and linting:
+## Live ComfyUI
 
-```bash
-uv run pytest -v
-uv run ruff check src tests
+1. Install ComfyUI and the compatible third-party packs listed in [workflow-dependencies.md](docs/workflow-dependencies.md).
+2. Copy `custom_nodes/ecom_studio_nodes` into `ComfyUI/custom_nodes/`.
+3. Install model files and prepare the separate avatar/mask images listed in the dependency guide.
+4. Restart ComfyUI and open each graph in the UI. Resolve any node-name/version mismatch and validate it manually.
+5. Run the CLI with `--comfy-url http://127.0.0.1:8188` and an organization-managed consent registry.
+
+Mock-mode tests do not validate model loading, extension compatibility, GPU memory, live WebSocket behavior against every ComfyUI version or visual quality.
+
+## Output structure
+
+```text
+outputs/
+├── batch_summary.json
+└── SKU-0001/
+    └── 01_campaign_relocation/
+        ├── *.png
+        ├── *.qa.json
+        └── *.provenance.json
 ```
+
+## Limitations and next work
+
+- Calibrate QA thresholds on a labelled garment-fidelity benchmark.
+- Add semantic garment-region and attribute evaluation.
+- Add temporal consistency metrics for motion/video.
+- Move release approval into an authenticated review service with immutable audit events.
+- Measure GPU utilization, queue latency, workflow runtimes and retry rates on pinned hardware.
+- Pin ComfyUI and third-party node packs by immutable commit before deployment.

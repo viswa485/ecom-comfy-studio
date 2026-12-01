@@ -7,7 +7,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from PIL import Image, ImageSequence
+from PIL import Image
 from pydantic import BaseModel, Field, model_validator
 
 from ecom_comfy.models import QADecision, QAMetrics, QAReport
@@ -23,6 +23,10 @@ class QAThresholds(BaseModel):
     ssim_retry_min: float = Field(default=0.65, ge=0.0, le=1.0)
     color_delta_pass_max: float = Field(default=0.15, ge=0.0, le=1.0)
     color_delta_retry_max: float = Field(default=0.30, ge=0.0, le=1.0)
+    sharpness_ratio_retry_min: float = Field(default=0.55, ge=0.0)
+    sharpness_ratio_review_min: float = Field(default=0.25, ge=0.0)
+    min_mask_coverage: float = Field(default=0.03, ge=0.0, le=1.0)
+    max_mask_coverage: float = Field(default=0.95, ge=0.0, le=1.0)
     min_width: int = Field(default=512, ge=1)
     min_height: int = Field(default=512, ge=1)
     max_aspect_ratio_delta: float = Field(default=0.05, ge=0.0)
@@ -34,6 +38,16 @@ class QAThresholds(BaseModel):
             raise ValueError("ssim_retry_min must be <= ssim_pass_min")
         if self.color_delta_pass_max > self.color_delta_retry_max:
             raise ValueError("color_delta_pass_max must be <= color_delta_retry_max")
+        if self.sharpness_ratio_review_min > self.sharpness_ratio_retry_min:
+            raise ValueError(
+                "sharpness_ratio_review_min must be <= sharpness_ratio_retry_min"
+            )
+        if self.min_mask_coverage >= self.max_mask_coverage:
+            raise ValueError("min_mask_coverage must be < max_mask_coverage")
+        if self.max_aspect_ratio_delta > self.severe_aspect_ratio_delta:
+            raise ValueError(
+                "max_aspect_ratio_delta must be <= severe_aspect_ratio_delta"
+            )
         return self
 
 
@@ -61,10 +75,11 @@ def load_rgb_frame(asset_path: Path) -> np.ndarray:
 
     with Image.open(asset_path) as img:
         if suffix in ANIMATED_IMAGE_EXTENSIONS and getattr(img, "is_animated", False):
-            frames = [frame.copy().convert("RGB") for frame in ImageSequence.Iterator(img)]
-            if not frames:
+            frame_count = int(getattr(img, "n_frames", 1))
+            if frame_count < 1:
                 raise ValueError(f"No frames found in animated asset: {asset_path}")
-            return np.asarray(frames[len(frames) // 2], dtype=np.uint8)
+            img.seek(frame_count // 2)
+            return np.asarray(img.convert("RGB"), dtype=np.uint8)
         return np.asarray(img.convert("RGB"), dtype=np.uint8)
 
 
@@ -79,11 +94,22 @@ def extract_garment_mask(
     """
     h, w, _ = reference_rgb.shape
     if mask_path is not None:
-        with Image.open(mask_path) as m_img:
-            m_arr = np.asarray(m_img.convert("L").resize((w, h), Image.Resampling.NEAREST))
+        if not mask_path.is_file():
+            raise FileNotFoundError(f"Supplied garment mask not found: {mask_path}")
+        try:
+            with Image.open(mask_path) as m_img:
+                if m_img.size != (w, h):
+                    raise ValueError(
+                        f"Supplied garment mask dimensions {m_img.size} do not match "
+                        f"reference image dimensions {(w, h)}: {mask_path}"
+                    )
+                m_arr = np.asarray(m_img.convert("L"), dtype=np.uint8)
+        except OSError as exc:
+            raise ValueError(f"Unable to read supplied garment mask {mask_path}: {exc}") from exc
         mask = m_arr > 127
-        if np.any(mask):
-            return mask
+        if not np.any(mask):
+            raise ValueError(f"Supplied garment mask is empty: {mask_path}")
+        return mask
 
     lab = cv2.cvtColor(reference_rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
     patch = max(4, min(h, w) // 16)
@@ -240,6 +266,24 @@ def classify_qa_metrics(
             f"{thresholds.max_aspect_ratio_delta:.4f}"
         )
 
+    mask_reliable = (
+        thresholds.min_mask_coverage
+        <= metrics.garment_mask_coverage
+        <= thresholds.max_mask_coverage
+    )
+    if not mask_reliable:
+        reasons.append(
+            f"Garment mask coverage {metrics.garment_mask_coverage:.4f} is outside "
+            f"the reliable range [{thresholds.min_mask_coverage:.4f}, "
+            f"{thresholds.max_mask_coverage:.4f}]"
+        )
+
+    if metrics.sharpness_ratio < thresholds.sharpness_ratio_retry_min:
+        reasons.append(
+            f"Sharpness ratio {metrics.sharpness_ratio:.4f} is below "
+            f"{thresholds.sharpness_ratio_retry_min:.4f}"
+        )
+
     if metrics.ssim_garment < thresholds.ssim_retry_min:
         reasons.append(
             f"Garment SSIM {metrics.ssim_garment:.4f} below critical floor "
@@ -263,7 +307,9 @@ def classify_qa_metrics(
         )
 
     if (
-        metrics.ssim_garment < thresholds.ssim_retry_min
+        not mask_reliable
+        or metrics.sharpness_ratio < thresholds.sharpness_ratio_review_min
+        or metrics.ssim_garment < thresholds.ssim_retry_min
         or metrics.color_histogram_delta > thresholds.color_delta_retry_max
         or metrics.aspect_ratio_delta > thresholds.severe_aspect_ratio_delta
     ):
@@ -272,12 +318,15 @@ def classify_qa_metrics(
     if (
         not metrics.resolution_ok
         or not metrics.aspect_ratio_ok
+        or metrics.sharpness_ratio < thresholds.sharpness_ratio_retry_min
         or metrics.ssim_garment < thresholds.ssim_pass_min
         or metrics.color_histogram_delta > thresholds.color_delta_pass_max
     ):
         return QADecision.RETRY, reasons
 
-    return QADecision.PASS, ["All garment fidelity, color, and geometry checks passed"]
+    return QADecision.PASS, [
+        "Configured image-quality, mask, garment-appearance, color, and geometry checks passed"
+    ]
 
 
 def evaluate_asset(
@@ -329,6 +378,10 @@ def evaluate_asset(
         workflow_name=workflow_name,
         reference_image_path=str(reference_image_path),
         generated_asset_path=str(generated_asset_path),
+        garment_mask_path=str(mask_path) if mask_path is not None else None,
+        garment_mask_source=(
+            "provided_segmentation" if mask_path is not None else "heuristic_fallback"
+        ),
         decision=decision,
         reasons=reasons,
         metrics=metrics,

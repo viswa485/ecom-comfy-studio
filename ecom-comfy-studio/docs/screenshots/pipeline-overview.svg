@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="620" viewBox="0 0 1440 620" role="img" aria-labelledby="title desc">
+  <title id="title">Ecom Comfy Studio pipeline overview</title>
+  <desc id="desc">Catalog preflight, consent verification, ComfyUI workflow execution, visual QA, provenance and human release review.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0b1220"/><stop offset="1" stop-color="#17223a"/></linearGradient>
+    <linearGradient id="cyan" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#22d3ee"/><stop offset="1" stop-color="#60a5fa"/></linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="12" stdDeviation="12" flood-color="#020617" flood-opacity=".35"/></filter>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#67e8f9"/></marker>
+    <style>
+      .h{font:700 32px Inter,Arial,sans-serif;fill:#f8fafc}.sub{font:400 16px Inter,Arial,sans-serif;fill:#a5b4fc}
+      .k{font:700 15px Inter,Arial,sans-serif;letter-spacing:1.2px;fill:#67e8f9}
+      .t{font:700 20px Inter,Arial,sans-serif;fill:#f8fafc}.d{font:400 15px Inter,Arial,sans-serif;fill:#cbd5e1}
+      .num{font:700 14px Inter,Arial,sans-serif;fill:#08111f}
+      .small{font:500 13px Inter,Arial,sans-serif;fill:#94a3b8}
+    </style>
+  </defs>
+  <rect width="1440" height="620" rx="28" fill="url(#bg)"/>
+  <text x="64" y="72" class="k">PYTHON ORCHESTRATION × COMFYUI WORKFLOWS</text>
+  <text x="64" y="118" class="h">From product reference to reviewable asset</text>
+  <text x="64" y="151" class="sub">A pipeline that makes every generation job inspectable, traceable and reviewable.</text>
+
+  <g filter="url(#shadow)">
+    <rect x="64" y="220" width="185" height="170" rx="18" fill="#17243a" stroke="#334155"/>
+    <rect x="278" y="220" width="185" height="170" rx="18" fill="#17243a" stroke="#334155"/>
+    <rect x="492" y="220" width="245" height="170" rx="18" fill="#17243a" stroke="#2563eb"/>
+    <rect x="766" y="220" width="185" height="170" rx="18" fill="#17243a" stroke="#334155"/>
+    <rect x="980" y="220" width="185" height="170" rx="18" fill="#17243a" stroke="#334155"/>
+    <rect x="1194" y="220" width="182" height="170" rx="18" fill="#17243a" stroke="#0f766e"/>
+  </g>
+
+  <g>
+    <circle cx="92" cy="248" r="15" fill="url(#cyan)"/><text x="92" y="253" text-anchor="middle" class="num">1</text>
+    <text x="86" y="290" class="t">Catalog</text><text x="86" y="318" class="d">CSV + studio</text><text x="86" y="340" class="d">reference images</text><text x="86" y="368" class="small">SKU preflight</text>
+
+    <circle cx="306" cy="248" r="15" fill="url(#cyan)"/><text x="306" y="253" text-anchor="middle" class="num">2</text>
+    <text x="300" y="290" class="t">Consent</text><text x="300" y="318" class="d">ID · SKU · purpose</text><text x="300" y="340" class="d">status · validity</text><text x="300" y="368" class="small">Fail closed</text>
+
+    <circle cx="520" cy="248" r="15" fill="url(#cyan)"/><text x="520" y="253" text-anchor="middle" class="num">3</text>
+    <text x="514" y="290" class="t">ComfyUI engine</text><text x="514" y="318" class="d">Campaign still</text><text x="514" y="340" class="d">Avatar lookbook</text><text x="514" y="362" class="d">Deterministic motion</text>
+
+    <circle cx="794" cy="248" r="15" fill="url(#cyan)"/><text x="794" y="253" text-anchor="middle" class="num">4</text>
+    <text x="788" y="290" class="t">Visual QA</text><text x="788" y="318" class="d">SSIM + color</text><text x="788" y="340" class="d">sharpness + shape</text><text x="788" y="368" class="small">PASS / RETRY / REVIEW</text>
+
+    <circle cx="1008" cy="248" r="15" fill="url(#cyan)"/><text x="1008" y="253" text-anchor="middle" class="num">5</text>
+    <text x="1002" y="290" class="t">Evidence</text><text x="1002" y="318" class="d">QA JSON report</text><text x="1002" y="340" class="d">SHA-256 provenance</text><text x="1002" y="368" class="small">Per-asset manifest</text>
+
+    <circle cx="1222" cy="248" r="15" fill="url(#cyan)"/><text x="1222" y="253" text-anchor="middle" class="num">6</text>
+    <text x="1216" y="290" class="t">Human review</text><text x="1216" y="318" class="d">Explicit approval</text><text x="1216" y="340" class="d">before release</text><text x="1216" y="368" class="small">No auto-publish</text>
+  </g>
+
+  <g fill="none" stroke="#67e8f9" stroke-width="3" marker-end="url(#arrow)">
+    <path d="M249 305 H270"/><path d="M463 305 H484"/><path d="M737 305 H758"/><path d="M951 305 H972"/><path d="M1165 305 H1186"/>
+  </g>
+  <rect x="64" y="440" width="1312" height="112" rx="16" fill="#111c30" stroke="#334155"/>
+  <text x="92" y="480" class="k">IMPORTANT ENGINEERING BOUNDARIES</text>
+  <text x="92" y="513" class="d">Mock mode verifies the Python pipeline — it does not run a diffusion model, GPU or live ComfyUI server.</text>
+  <text x="92" y="537" class="d">Automated QA and a registry match are evidence inputs, not legal certification or a substitute for creative approval.</text>
+</svg>
