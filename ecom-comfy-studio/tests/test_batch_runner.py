@@ -288,6 +288,25 @@ def test_batch_preflight_rejects_mask_dimensions_that_do_not_match_source(
             segmentation_mask_dir=masks_dir,
         )
 
+
+def test_batch_preflight_rejects_directory_instead_of_image_file(
+    repo_root: Path,
+    tmp_path: Path,
+) -> None:
+    from ecom_comfy.batch_runner import validate_batch_inputs
+
+    csv_path = tmp_path / "directory-source.csv"
+    csv_path.write_text(
+        "sku_id,product_category,studio_image_path,campaign_brief,model_consent_id\\n"
+        f"SKU-DIR,outerwear,{tmp_path},studio,CONSENT-1\\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(FileNotFoundError, match="Missing studio image file"):
+        validate_batch_inputs(
+            csv_path=csv_path,
+            workflows_dir=repo_root / "workflows",
+        )
+
 def test_catalog_rejects_unsafe_sku_identifiers(tmp_path: Path) -> None:
     unsafe_csv = tmp_path / "unsafe.csv"
     unsafe_csv.write_text(
