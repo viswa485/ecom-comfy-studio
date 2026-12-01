@@ -57,12 +57,20 @@ def verify_registry_consent(registry_json: str, consent_id: str, sku_id: str,
     record = matches[0]
     if record.get("status") != "granted":
         return False, "consent_not_granted"
-    if purpose not in record.get("purposes", []):
+    purposes = record.get("purposes")
+    sku_ids = record.get("sku_ids")
+    if not isinstance(purposes, list) or not all(isinstance(item, str) for item in purposes):
+        return False, "consent_purposes_invalid"
+    if not isinstance(sku_ids, list) or not all(isinstance(item, str) for item in sku_ids):
+        return False, "consent_sku_scope_invalid"
+    if purpose not in purposes:
         return False, "purpose_not_authorized"
-    if sku_id not in record.get("sku_ids", []) and "*" not in record.get("sku_ids", []):
+    if sku_id not in sku_ids and "*" not in sku_ids:
         return False, "sku_not_authorized"
-    if not record.get("evidence_ref") or not record.get("subject_ref"):
+    if not isinstance(record.get("evidence_ref"), str) or not record["evidence_ref"].strip():
         return False, "consent_evidence_reference_missing"
+    if not isinstance(record.get("subject_ref"), str) or not record["subject_ref"].strip():
+        return False, "consent_subject_reference_missing"
     instant = now or datetime.now(UTC)
     if instant.tzinfo is None:
         return False, "verification_clock_missing_timezone"
