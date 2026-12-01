@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ConsentRecord(BaseModel):
@@ -41,6 +40,7 @@ class ConsentRegistry(BaseModel):
 
     schema_version: Literal["1.0"]
     records: list[ConsentRecord]
+    metadata: dict[str, str] = Field(default_factory=dict)
 
 
 class ConsentVerification(BaseModel):
@@ -61,11 +61,15 @@ class ConsentVerification(BaseModel):
 def workflow_consent_purpose(workflow_name: str) -> str:
     """Map the repository's workflow names to explicit consent purposes."""
     name = workflow_name.lower()
-    if "avatar" in name or "lookbook" in name:
-        return "digital_avatar"
-    if "motion" in name or "video" in name:
-        return "video_generation"
-    return "campaign_image"
+    purpose_by_workflow = {
+        "01_campaign_relocation": "campaign_image",
+        "02_digital_avatar_lookbook": "digital_avatar",
+        "03_motion_from_stills": "video_generation",
+    }
+    try:
+        return purpose_by_workflow[name]
+    except KeyError as exc:
+        raise ValueError(f"No consent purpose is configured for workflow '{workflow_name}'") from exc
 
 
 def verify_consent(
@@ -100,7 +104,7 @@ def verify_consent(
     registry_hash = hashlib.sha256(raw).hexdigest()
     try:
         registry = ConsentRegistry.model_validate_json(raw)
-    except (ValidationError, ValueError, json.JSONDecodeError):
+    except ValueError:
         return ConsentVerification(
             verified=False,
             reason="registry_invalid",
