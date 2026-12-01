@@ -237,6 +237,44 @@ async def test_batch_uses_supplied_masks_and_records_mask_provenance(
     assert len(provenance_payload["segmentation_mask_sha256"]) == 64
 
 
+def test_batch_preflight_validates_per_sku_workflow_inputs(
+    repo_root: Path,
+    sample_studio_image: Path,
+    tmp_path: Path,
+) -> None:
+    from ecom_comfy.batch_runner import validate_batch_inputs
+
+    csv_path = tmp_path / "avatar-catalog.csv"
+    csv_path.write_text(
+        "sku_id,product_category,studio_image_path,campaign_brief,model_consent_id\\n"
+        f"SKU-AVATAR,dresses,{sample_studio_image},lookbook,CONSENT-1\\n",
+        encoding="utf-8",
+    )
+    inputs_root = tmp_path / "workflow-inputs"
+    avatar_dir = inputs_root / "SKU-AVATAR" / "02_digital_avatar_lookbook"
+    avatar_dir.mkdir(parents=True)
+    (avatar_dir / "consented_avatar_base.png").write_bytes(sample_studio_image.read_bytes())
+    (avatar_dir / "avatar_tryon_mask.png").write_bytes(sample_studio_image.read_bytes())
+
+    items, workflows = validate_batch_inputs(
+        csv_path=csv_path,
+        workflows_dir=repo_root / "workflows",
+        selected_workflows=["02_digital_avatar_lookbook"],
+        workflow_inputs_dir=inputs_root,
+    )
+    assert len(items) == 1
+    assert [workflow.stem for workflow in workflows] == ["02_digital_avatar_lookbook"]
+
+    (avatar_dir / "avatar_tryon_mask.png").unlink()
+    with pytest.raises(ValueError, match="Invalid workflow auxiliary inputs"):
+        validate_batch_inputs(
+            csv_path=csv_path,
+            workflows_dir=repo_root / "workflows",
+            selected_workflows=["02_digital_avatar_lookbook"],
+            workflow_inputs_dir=inputs_root,
+        )
+
+
 def test_batch_preflight_rejects_empty_supplied_masks(
     repo_root: Path,
     tmp_path: Path,
