@@ -63,7 +63,7 @@ From the repository root:
 
 ```bash
 cd ecom-comfy-studio
-python3.12 -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e ".[dev]"
 ```
@@ -86,6 +86,7 @@ ecom-comfy \
   --workflows-dir workflows \
   --output-dir outputs \
   --mock \
+  --require-consent \
   --consent-registry data/consent_registry.demo.json
 ```
 
