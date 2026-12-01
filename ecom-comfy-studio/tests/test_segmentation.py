@@ -121,7 +121,7 @@ def test_benchmark_report_markdown_handles_no_winner(tmp_path: Path) -> None:
             "mean_iou": None,
             "mean_dice": None,
             "mean_boundary_f1": None,
-            "median_inference_seconds": None,
+            "median_end_to_end_seconds": None,
             "max_sampled_vram_delta_mb": None,
         }],
     }
