@@ -288,6 +288,14 @@ async def test_batch_preflight_validates_per_sku_workflow_inputs(
         provenance["patched_workflow_snapshot"]["5"]["inputs"]["image"]
         == "avatar_tryon_mask.png"
     )
+    assert set(provenance["auxiliary_inputs"]) == {
+        "consented_avatar_base.png",
+        "avatar_tryon_mask.png",
+    }
+    for auxiliary in provenance["auxiliary_inputs"].values():
+        assert len(auxiliary["sha256"]) == 64
+        assert auxiliary["source_path"]
+        assert auxiliary["comfyui_filename"]
 
     (avatar_dir / "avatar_tryon_mask.png").unlink()
     with pytest.raises(ValueError, match="Invalid workflow auxiliary inputs"):
