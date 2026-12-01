@@ -16,15 +16,15 @@
   "models": {
     "birefnet": {
       "node_class": "BiRefNetRMBG",
-      "workflow": ""
+      "workflow": "workflows/segmentation/04_segmentation_birefnet.json"
     },
     "clothes_segment": {
       "node_class": "ClothesSegment",
-      "workflow": ""
+      "workflow": "workflows/segmentation/05_segmentation_clothes.json"
     },
     "fashion_segment": {
       "node_class": "FashionSegmentClothing",
-      "workflow": ""
+      "workflow": "workflows/segmentation/06_segmentation_fashion.json"
     }
   }
 }
