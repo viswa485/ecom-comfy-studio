@@ -177,7 +177,8 @@ def validate_batch_inputs(
     if require_consent:
         if consent_registry_path is None:
             raise ValueError(
-                "--require-consent needs --consent-registry; an ID string alone is not proof of consent"
+                "--require-consent needs --consent-registry; an ID string alone "
+                "is not proof of consent"
             )
         unverified: list[str] = []
         for item in catalog_items:
@@ -489,7 +490,10 @@ def run(
         Path | None,
         typer.Option(
             "--consent-registry",
-            help="JSON consent registry. Required with --require-consent; no ID-only fallback exists.",
+            help=(
+                "JSON consent registry. Required with --require-consent; "
+                "no ID-only fallback exists."
+            ),
         ),
     ] = None,
     ssim_pass_min: Annotated[
