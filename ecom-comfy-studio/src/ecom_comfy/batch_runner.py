@@ -6,6 +6,7 @@ import asyncio
 import csv
 import json
 import logging
+import os
 import time
 from pathlib import Path
 from typing import Annotated
@@ -20,7 +21,12 @@ from rich.table import Table
 from ecom_comfy.comfy_client import ComfyClient, load_workflow
 from ecom_comfy.consent import verify_consent, workflow_consent_purpose
 from ecom_comfy.models import CatalogItem, LightingPresetName, QADecision
-from ecom_comfy.provenance import build_provenance_manifest, write_provenance_manifest
+from ecom_comfy.provenance import (
+    build_provenance_manifest,
+    record_human_review,
+    verify_human_approval,
+    write_provenance_manifest,
+)
 from ecom_comfy.qa_gate import QAThresholds, evaluate_asset, write_qa_report
 from ecom_comfy.segmentation import (
     MODEL_CONFIGS,
@@ -796,6 +802,107 @@ def run(
     _render_summary_table(summary)
     if summary.failed_jobs > 0:
         raise typer.Exit(code=1)
+
+
+def _reviewer_signing_key(reviewer_id: str, keys_env: str) -> bytes:
+    """Load a per-reviewer HMAC key from a JSON environment-variable mapping."""
+    raw_mapping = os.environ.get(keys_env)
+    if not raw_mapping:
+        raise typer.BadParameter(
+            f"Environment variable {keys_env!r} is not set; configure a per-reviewer key map"
+        )
+    try:
+        key_mapping = json.loads(raw_mapping)
+    except json.JSONDecodeError as exc:
+        raise typer.BadParameter(f"{keys_env!r} must contain a valid JSON object") from exc
+    if not isinstance(key_mapping, dict):
+        raise typer.BadParameter(f"{keys_env!r} must contain a JSON object")
+    secret = key_mapping.get(reviewer_id)
+    if not isinstance(secret, str) or not secret:
+        raise typer.BadParameter(
+            f"No signing key is configured for reviewer id {reviewer_id!r}"
+        )
+    signing_key = secret.encode("utf-8")
+    if len(signing_key) < 32:
+        raise typer.BadParameter(
+            f"Signing key for reviewer {reviewer_id!r} must be at least 32 bytes"
+        )
+    return signing_key
+
+
+@app.command("review-asset")
+def review_asset(
+    manifest_path: Annotated[
+        Path,
+        typer.Option("--manifest", help="Path to the asset provenance JSON manifest."),
+    ],
+    reviewer_id: Annotated[
+        str,
+        typer.Option("--reviewer-id", help="Reviewer id mapped to a unique secret key."),
+    ],
+    decision: Annotated[
+        str,
+        typer.Option("--decision", help="Review decision: approve or reject."),
+    ],
+    reason: Annotated[
+        str,
+        typer.Option("--reason", help="Required review rationale recorded in the audit trail."),
+    ],
+    keys_env: Annotated[
+        str,
+        typer.Option(
+            "--keys-env",
+            help="Environment variable containing a JSON map of reviewer ids to unique secrets.",
+        ),
+    ] = "ECOM_REVIEWER_KEYS_JSON",
+) -> None:
+    """Record a signed approval/rejection bound to the exact output file hash."""
+    normalized_decision = decision.strip().lower()
+    if normalized_decision not in {"approve", "reject"}:
+        raise typer.BadParameter("--decision must be either 'approve' or 'reject'")
+    signing_key = _reviewer_signing_key(reviewer_id, keys_env)
+    manifest = record_human_review(
+        manifest_path,
+        reviewer_id=reviewer_id,
+        decision=normalized_decision,  # type: ignore[arg-type]
+        reason=reason,
+        signing_key=signing_key,
+    )
+    console.print(
+        f"Review recorded: [bold]{manifest.release_status}[/bold] "
+        f"for asset {manifest.asset_id}"
+    )
+
+
+@app.command("verify-approval")
+def verify_approval(
+    manifest_path: Annotated[
+        Path,
+        typer.Option("--manifest", help="Path to the asset provenance JSON manifest."),
+    ],
+    reviewer_id: Annotated[
+        str,
+        typer.Option("--reviewer-id", help="Reviewer id whose key signed the current approval."),
+    ],
+    keys_env: Annotated[
+        str,
+        typer.Option(
+            "--keys-env",
+            help="Environment variable containing a JSON map of reviewer ids to unique secrets.",
+        ),
+    ] = "ECOM_REVIEWER_KEYS_JSON",
+) -> None:
+    """Verify the reviewer signature and ensure the approved output file is unchanged."""
+    signing_key = _reviewer_signing_key(reviewer_id, keys_env)
+    valid = verify_human_approval(
+        manifest_path,
+        signing_key=signing_key,
+        reviewer_id=reviewer_id,
+    )
+    if not valid:
+        console.print("[red]Approval verification failed or asset bytes changed.[/red]")
+        raise typer.Exit(code=1)
+    console.print("[green]Approval signature and output hash are valid.[/green]")
 
 
 @app.command("benchmark-segmentation")
