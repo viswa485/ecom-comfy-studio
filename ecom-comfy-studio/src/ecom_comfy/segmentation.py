@@ -373,10 +373,15 @@ async def run_live_segmentation_benchmark(
                 workflow_path = workflow_paths[model_id]
                 samples_vram: list[float] = []
                 stop_event = asyncio.Event()
-                baseline = _vram_used_mb(initial_stats)
-                monitor = asyncio.create_task(_sample_vram(client, stop_event, samples_vram))
+                monitor: asyncio.Task[None] | None = None
+                baseline: float | None = None
                 started = time.perf_counter()
                 try:
+                    baseline_stats = await client.health_check()
+                    baseline = _vram_used_mb(baseline_stats)
+                    monitor = asyncio.create_task(
+                        _sample_vram(client, stop_event, samples_vram)
+                    )
                     execution = await client.execute_workflow(
                         workflow_path,
                         input_image_path=image_path,
@@ -436,10 +441,11 @@ async def run_live_segmentation_benchmark(
                     })
                 finally:
                     stop_event.set()
-                    try:
-                        await monitor
-                    except Exception as exc:
-                        telemetry_warnings.append(f"{model_id}/{image_path.stem}: {exc}")
+                    if monitor is not None:
+                        try:
+                            await monitor
+                        except Exception as exc:
+                            telemetry_warnings.append(f"{model_id}/{image_path.stem}: {exc}")
 
     summaries = [
         _summarize_model(model_id, rows_by_model[model_id], expected_samples=len(samples))
