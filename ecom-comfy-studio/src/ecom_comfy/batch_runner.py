@@ -174,6 +174,18 @@ def discover_workflows(
     return matched
 
 
+def _workflow_auxiliary_input_names(workflow_path: Path) -> set[str]:
+    """Return static LoadImage filenames other than the main catalog image."""
+    workflow = load_workflow(workflow_path)
+    return {
+        str(node.get("inputs", {}).get("image"))
+        for node in workflow.values()
+        if node.get("class_type") == "LoadImage"
+        and isinstance(node.get("inputs", {}).get("image"), str)
+        and node.get("_meta", {}).get("ecom_param") != "input_image"
+    }
+
+
 def validate_batch_inputs(
     *,
     csv_path: Path,
@@ -182,6 +194,7 @@ def validate_batch_inputs(
     require_consent: bool = False,
     consent_registry_path: Path | None = None,
     segmentation_mask_dir: Path | None = None,
+    workflow_inputs_dir: Path | None = None,
 ) -> tuple[list[CatalogItem], list[Path]]:
     """Validate CSV rows, studio image paths, workflow JSONs, and consent policy."""
     catalog_items = load_catalog_csv(csv_path)
@@ -249,6 +262,40 @@ def validate_batch_inputs(
     for wf_path in workflow_paths:
         load_workflow(wf_path)
 
+    if workflow_inputs_dir is not None:
+        if not workflow_inputs_dir.is_dir():
+            raise FileNotFoundError(
+                f"Workflow auxiliary-input directory not found: {workflow_inputs_dir}"
+            )
+        missing_auxiliary: list[str] = []
+        invalid_auxiliary: list[str] = []
+        for item in catalog_items:
+            for wf_path in workflow_paths:
+                for filename in _workflow_auxiliary_input_names(wf_path):
+                    if Path(filename).name != filename or filename in {"", ".", ".."}:
+                        invalid_auxiliary.append(
+                            f"{item.sku_id}/{wf_path.stem}: unsafe filename {filename!r}"
+                        )
+                        continue
+                    auxiliary_path = (
+                        workflow_inputs_dir / item.sku_id / wf_path.stem / filename
+                    )
+                    if not auxiliary_path.is_file():
+                        missing_auxiliary.append(str(auxiliary_path))
+                        continue
+                    try:
+                        with Image.open(auxiliary_path) as auxiliary_image:
+                            auxiliary_image.verify()
+                    except (OSError, ValueError) as exc:
+                        invalid_auxiliary.append(f"{auxiliary_path}: {exc}")
+        if missing_auxiliary or invalid_auxiliary:
+            details = []
+            if missing_auxiliary:
+                details.append("missing: " + ", ".join(missing_auxiliary))
+            if invalid_auxiliary:
+                details.append("invalid: " + "; ".join(invalid_auxiliary))
+            raise ValueError("Invalid workflow auxiliary inputs: " + " | ".join(details))
+
     if require_consent:
         if consent_registry_path is None:
             raise ValueError(
@@ -291,6 +338,7 @@ async def run_batch_async(
     consent_registry_path: Path | None = None,
     segmentation_mask_dir: Path | None = None,
     segmentation_model: str = "external_comfyui_mask",
+    workflow_inputs_dir: Path | None = None,
     thresholds: QAThresholds | None = None,
     show_progress: bool = False,
 ) -> BatchRunSummary:
@@ -302,6 +350,7 @@ async def run_batch_async(
         require_consent=require_consent,
         consent_registry_path=consent_registry_path,
         segmentation_mask_dir=segmentation_mask_dir,
+        workflow_inputs_dir=workflow_inputs_dir,
     )
     qa_cfg = thresholds or QAThresholds()
     batch_started = time.perf_counter()
@@ -361,6 +410,19 @@ async def run_batch_async(
                                 lighting_preset=lighting_preset,
                                 output_dir=job_dir,
                                 filename_prefix=f"{item.sku_id}_{wf_path.stem}",
+                                auxiliary_inputs=(
+                                    {
+                                        filename: (
+                                            workflow_inputs_dir
+                                            / item.sku_id
+                                            / wf_path.stem
+                                            / filename
+                                        )
+                                        for filename in _workflow_auxiliary_input_names(wf_path)
+                                    }
+                                    if workflow_inputs_dir is not None
+                                    else None
+                                ),
                             )
                             if not exec_res.output_files:
                                 raise RuntimeError(
@@ -645,6 +707,16 @@ def run(
             ),
         ),
     ] = "external_comfyui_mask",
+    workflow_inputs_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--workflow-inputs-dir",
+            help=(
+                "Optional root directory containing per-SKU/per-workflow auxiliary images "
+                "used by static ComfyUI LoadImage nodes."
+            ),
+        ),
+    ] = None,
     ssim_pass_min: Annotated[
         float,
         typer.Option("--ssim-pass-min", help="Minimum masked garment SSIM for PASS."),
@@ -686,6 +758,7 @@ def run(
             require_consent=require_consent,
             consent_registry_path=consent_registry_path,
             segmentation_mask_dir=segmentation_mask_dir,
+            workflow_inputs_dir=workflow_inputs_dir,
         )
         console.print(
             f"[green]Dry-run OK:[/green] {len(items)} SKU(s), "
@@ -715,6 +788,7 @@ def run(
             consent_registry_path=consent_registry_path,
             segmentation_mask_dir=segmentation_mask_dir,
             segmentation_model=segmentation_model,
+            workflow_inputs_dir=workflow_inputs_dir,
             thresholds=thresholds,
             show_progress=True,
         )
