@@ -94,6 +94,17 @@ def test_live_workflow_contracts_match_upstream_node_classes(repo_root: Path) ->
         node_types = {node["class_type"] for node in workflow.values()}
         assert config["node_class"] in node_types
         assert "SaveImage" in node_types
+        segmentation_nodes = [
+            node for node in workflow.values()
+            if node["class_type"] == config["node_class"]
+        ]
+        assert len(segmentation_nodes) == 1
+        segmentation_node = segmentation_nodes[0]
+        if model_id == "birefnet":
+            assert segmentation_node["inputs"]["image"] == ["1", 0]
+            assert segmentation_node["inputs"]["model"] == "BiRefNet-general"
+        else:
+            assert segmentation_node["inputs"]["images"] == ["1", 0]
         save_nodes = [node for node in workflow.values() if node["class_type"] == "SaveImage"]
         assert len(save_nodes) == 1
         assert save_nodes[0]["inputs"]["images"] == ["2", 2]
