@@ -20,17 +20,19 @@
     }
   },
   "3": {
-    "class_type": "BiRefNetSegmentation",
+    "class_type": "BiRefNet_Hugo",
     "inputs": {
       "image": [
         "2",
         0
       ],
-      "model": "BiRefNet-general",
-      "refine_foreground": true
+      "model": "ZhengPeng7/BiRefNet",
+      "load_local_model": false,
+      "background_color_name": "transparency",
+      "device": "auto"
     },
     "_meta": {
-      "title": "Stage 1: Segment Garment Foreground"
+      "title": "Stage 1: BiRefNet Foreground Segmentation"
     }
   },
   "4": {
@@ -74,39 +76,6 @@
     "_meta": {
       "title": "Stage 2: Negative Guardrail Prompt",
       "ecom_param": "negative_prompt"
-    }
-  },
-  "7": {
-    "class_type": "ICLightRelightConditioning",
-    "inputs": {
-      "positive": [
-        "5",
-        0
-      ],
-      "negative": [
-        "6",
-        0
-      ],
-      "vae": [
-        "1",
-        2
-      ],
-      "foreground_image": [
-        "3",
-        0
-      ],
-      "foreground_mask": [
-        "3",
-        1
-      ],
-      "lighting_preset": "studio_softbox",
-      "color_temperature_k": 5600,
-      "intensity": 1,
-      "light_direction": "front_45_left"
-    },
-    "_meta": {
-      "title": "Stage 2: IC-Light Scene Relighting Conditioning",
-      "ecom_param": "lighting_preset"
     }
   },
   "8": {
@@ -158,12 +127,12 @@
     "class_type": "ControlNetApplyAdvanced",
     "inputs": {
       "positive": [
-        "7",
+        "5",
         0
       ],
       "negative": [
-        "7",
-        1
+        "6",
+        0
       ],
       "control_net": [
         "10",
