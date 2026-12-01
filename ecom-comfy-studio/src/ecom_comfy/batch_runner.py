@@ -368,7 +368,9 @@ async def run_batch_async(
                                 consent_purpose=workflow_consent_purpose(wf_path.stem),
                                 segmentation_mask_path=segmentation_mask_path,
                                 segmentation_model=(
-                                    segmentation_model if segmentation_mask_path is not None else None
+                                    segmentation_model
+                                    if segmentation_mask_path is not None
+                                    else None
                                 ),
                             )
                             prov_path = write_provenance_manifest(
@@ -385,10 +387,14 @@ async def run_batch_async(
                                     color_histogram_delta=qa_report.metrics.color_histogram_delta,
                                     consent_verified=manifest.consent_verified,
                                     segmentation_model=(
-                                        segmentation_model if segmentation_mask_path is not None else None
+                                        segmentation_model
+                                        if segmentation_mask_path is not None
+                                        else None
                                     ),
                                     segmentation_mask_path=(
-                                        str(segmentation_mask_path) if segmentation_mask_path is not None else None
+                                        str(segmentation_mask_path)
+                                        if segmentation_mask_path is not None
+                                        else None
                                     ),
                                     attempts=attempts_used,
                                     duration_seconds=round(time.perf_counter() - job_started, 3),
@@ -566,7 +572,10 @@ def run(
         str,
         typer.Option(
             "--segmentation-model",
-            help="Model/source label recorded in provenance when an external mask directory is supplied.",
+            help=(
+                "Model/source label recorded in provenance when an external mask "
+                "directory is supplied."
+            ),
         ),
     ] = "external_comfyui_mask",
     ssim_pass_min: Annotated[
@@ -660,7 +669,10 @@ def benchmark_segmentation(
     ],
     workflow_dir: Annotated[
         Path,
-        typer.Option("--workflow-dir", help="Directory containing the three segmentation API workflows."),
+        typer.Option(
+            "--workflow-dir",
+            help="Directory containing the three segmentation API workflows.",
+        ),
     ] = Path("workflows/segmentation"),
     output_dir: Annotated[
         Path,
@@ -676,11 +688,18 @@ def benchmark_segmentation(
     ] = 600.0,
     boundary_tolerance_px: Annotated[
         int,
-        typer.Option("--boundary-tolerance-px", min=0, help="Boundary F1 matching tolerance in pixels."),
+        typer.Option(
+            "--boundary-tolerance-px",
+            min=0,
+            help="Boundary F1 matching tolerance in pixels.",
+        ),
     ] = 2,
     model: Annotated[
         list[str] | None,
-        typer.Option("--model", help="Model id to run; repeat to select multiple. Defaults to all three."),
+        typer.Option(
+            "--model",
+            help="Model id to run; repeat to select multiple. Defaults to all three.",
+        ),
     ] = None,
 ) -> None:
     """Run a live, labelled comparison of ComfyUI garment-segmentation models."""
@@ -730,23 +749,43 @@ def refine_mask(
     ],
     min_component_area: Annotated[
         int,
-        typer.Option("--min-component-area", min=0, help="Remove foreground components smaller than this many pixels."),
+        typer.Option(
+            "--min-component-area",
+            min=0,
+            help="Remove foreground components smaller than this many pixels.",
+        ),
     ] = 64,
     max_hole_area: Annotated[
         int,
-        typer.Option("--max-hole-area", min=0, help="Fill enclosed background holes no larger than this many pixels."),
+        typer.Option(
+            "--max-hole-area",
+            min=0,
+            help="Fill enclosed background holes no larger than this many pixels.",
+        ),
     ] = 64,
     open_kernel_size: Annotated[
         int,
-        typer.Option("--open-kernel-size", min=0, help="Odd morphology opening kernel size; 0 disables."),
+        typer.Option(
+            "--open-kernel-size",
+            min=0,
+            help="Odd morphology opening kernel size; 0 disables.",
+        ),
     ] = 0,
     close_kernel_size: Annotated[
         int,
-        typer.Option("--close-kernel-size", min=0, help="Odd morphology closing kernel size; 0 disables."),
+        typer.Option(
+            "--close-kernel-size",
+            min=0,
+            help="Odd morphology closing kernel size; 0 disables.",
+        ),
     ] = 3,
     feather_radius: Annotated[
         float,
-        typer.Option("--feather-radius", min=0.0, help="Gaussian feather radius in pixels; 0 keeps a hard edge."),
+        typer.Option(
+            "--feather-radius",
+            min=0.0,
+            help="Gaussian feather radius in pixels; 0 keeps a hard edge.",
+        ),
     ] = 0.0,
 ) -> None:
     """Clean a segmentation mask by removing speckles and filling small holes."""
