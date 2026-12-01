@@ -1,4 +1,4 @@
-"""Audit and compliance provenance manifest generation for generated GenAI assets."""
+"""Audit and provenance manifest generation for generated fashion assets."""
 
 from __future__ import annotations
 
@@ -10,11 +10,12 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 from ecom_comfy import __version__
+from ecom_comfy.consent import verify_consent
 from ecom_comfy.models import CatalogItem, QAReport, WorkflowExecutionResult
 
 
 def compute_file_sha256(file_path: Path) -> str:
-    """Compute streaming SHA-256 hex digest for a file on disk."""
+    """Compute a streaming SHA-256 digest for a file on disk."""
     digest = hashlib.sha256()
     with file_path.open("rb") as fh:
         for chunk in iter(lambda: fh.read(65536), b""):
@@ -22,19 +23,28 @@ def compute_file_sha256(file_path: Path) -> str:
     return digest.hexdigest()
 
 
-def is_consent_verified(model_consent_id: str) -> bool:
-    """Validate that a model consent identifier is present and non-placeholder."""
-    normalized = model_consent_id.strip().upper()
-    if not normalized:
-        return False
-    invalid_markers = {"NONE", "NULL", "N/A", "MISSING", "UNVERIFIED", "PENDING"}
-    return normalized not in invalid_markers
+def is_consent_verified(
+    model_consent_id: str,
+    *,
+    registry_path: Path | None = None,
+    sku_id: str = "",
+    purpose: str = "campaign_image",
+    now: datetime | None = None,
+) -> bool:
+    """Return True only when a matching, in-scope, currently valid registry record exists."""
+    return verify_consent(
+        model_consent_id,
+        registry_path=registry_path,
+        sku_id=sku_id,
+        purpose=purpose,
+        now=now,
+    ).verified
 
 
 class ProvenanceManifest(BaseModel):
-    """Audit and compliance JSON manifest emitted for each generated asset."""
+    """Audit manifest; a verified flag is meaningful only relative to the registry snapshot hash."""
 
-    schema_version: str = "1.0.0"
+    schema_version: str = "1.1.0"
     asset_id: str
     sku_id: str
     product_category: str
@@ -44,6 +54,12 @@ class ProvenanceManifest(BaseModel):
     patched_workflow_hash: str
     model_consent_id: str
     consent_verified: bool
+    consent_status: str
+    consent_reason: str
+    consent_purpose: str
+    consent_subject_ref: str | None = None
+    consent_evidence_ref: str | None = None
+    consent_registry_sha256: str | None = None
     seed: int
     lighting_preset: str
     campaign_brief: str
@@ -65,15 +81,24 @@ def build_provenance_manifest(
     execution_result: WorkflowExecutionResult,
     output_asset_path: Path,
     qa_report: QAReport,
+    consent_registry_path: Path | None = None,
+    consent_purpose: str = "campaign_image",
     timestamp: datetime | None = None,
 ) -> ProvenanceManifest:
-    """Build a structured compliance/provenance manifest for one generated asset."""
+    """Build provenance and attach the exact consent lookup outcome."""
     ts = (timestamp or datetime.now(UTC)).astimezone(UTC).isoformat()
     source_hash = compute_file_sha256(catalog_item.studio_image_path)
     output_hash = compute_file_sha256(output_asset_path)
     asset_id = hashlib.sha256(
         f"{catalog_item.sku_id}:{execution_result.workflow_name}:{output_hash}".encode()
     ).hexdigest()[:24]
+    consent = verify_consent(
+        catalog_item.model_consent_id,
+        registry_path=consent_registry_path,
+        sku_id=catalog_item.sku_id,
+        purpose=consent_purpose,
+        now=timestamp,
+    )
 
     return ProvenanceManifest(
         asset_id=asset_id,
@@ -84,7 +109,13 @@ def build_provenance_manifest(
         workflow_hash=execution_result.workflow_hash,
         patched_workflow_hash=execution_result.patched_workflow_hash,
         model_consent_id=catalog_item.model_consent_id.strip(),
-        consent_verified=is_consent_verified(catalog_item.model_consent_id),
+        consent_verified=consent.verified,
+        consent_status=consent.status,
+        consent_reason=consent.reason,
+        consent_purpose=consent.purpose,
+        consent_subject_ref=consent.subject_ref,
+        consent_evidence_ref=consent.evidence_ref,
+        consent_registry_sha256=consent.registry_sha256,
         seed=execution_result.seed,
         lighting_preset=execution_result.lighting_preset.value,
         campaign_brief=catalog_item.campaign_brief,
