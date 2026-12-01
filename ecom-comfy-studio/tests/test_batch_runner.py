@@ -247,9 +247,9 @@ def test_batch_preflight_rejects_empty_supplied_masks(
     masks_dir = tmp_path / "masks"
     masks_dir.mkdir()
 
-    for sku_id in ("SKU-0001", "SKU-0002", "SKU-0003"):
+    for item in load_catalog_csv(csv_path):
         Image.fromarray(np.zeros((32, 32), dtype=np.uint8), mode="L").save(
-            masks_dir / f"{sku_id}.png"
+            masks_dir / f"{item.sku_id}.png"
         )
 
     with pytest.raises(ValueError, match="Invalid segmentation mask"):
