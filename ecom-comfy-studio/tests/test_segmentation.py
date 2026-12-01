@@ -15,6 +15,7 @@ from ecom_comfy.segmentation import (
     mask_metrics,
     refine_mask_array,
     refine_mask_file,
+    run_live_segmentation_benchmark,
     write_benchmark_markdown,
 )
 
@@ -116,3 +117,29 @@ def test_benchmark_report_markdown_handles_no_winner(tmp_path: Path) -> None:
     path = write_benchmark_markdown(report, tmp_path / "report.md")
     assert path.is_file()
     assert "No overall rank" in path.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_benchmark_preflight_rejects_empty_ground_truth_before_server_call(
+    repo_root: Path,
+    sample_studio_image: Path,
+    tmp_path: Path,
+) -> None:
+    images_dir = tmp_path / "images"
+    ground_truth_dir = tmp_path / "ground-truth"
+    images_dir.mkdir()
+    ground_truth_dir.mkdir()
+    image_path = images_dir / "SKU-EMPTY.png"
+    image_path.write_bytes(sample_studio_image.read_bytes())
+    with Image.open(image_path) as source:
+        empty_mask = np.zeros((source.height, source.width), dtype=np.uint8)
+    Image.fromarray(empty_mask, mode="L").save(ground_truth_dir / "SKU-EMPTY.png")
+
+    with pytest.raises(ValueError, match="Ground-truth mask is empty"):
+        await run_live_segmentation_benchmark(
+            images_dir=images_dir,
+            ground_truth_dir=ground_truth_dir,
+            workflow_dir=repo_root / "workflows" / "segmentation",
+            output_dir=tmp_path / "benchmark",
+            model_ids=["birefnet"],
+        )
