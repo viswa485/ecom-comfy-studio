@@ -6,6 +6,7 @@ import asyncio
 import copy
 import hashlib
 import json
+import mimetypes
 import logging
 import uuid
 from collections.abc import Callable
@@ -259,42 +260,58 @@ class ComfyClient:
         self,
         method: str,
         url: str,
+        *,
+        retryable: bool | None = None,
         **kwargs: Any,
     ) -> httpx.Response:
-        """Execute an HTTP request with exponential backoff on transient failures."""
+        """Retry transient failures only when repeating the request is safe.
+
+        Read-only HTTP methods are retryable by default. Callers may explicitly
+        opt an operation in when it is idempotent by contract (for example an
+        overwrite-enabled image upload). Generation submission is intentionally
+        not retried because a lost response can otherwise enqueue duplicate work.
+        """
         client = self._get_http()
+        can_retry = (
+            method.upper() in {"GET", "HEAD", "OPTIONS"}
+            if retryable is None
+            else retryable
+        )
+        max_attempts = self.max_retries if can_retry else 1
         last_exc: Exception | None = None
-        for attempt in range(1, self.max_retries + 1):
+
+        for attempt in range(1, max_attempts + 1):
             try:
-                resp = await client.request(method, url, **kwargs)
-                if resp.status_code >= 500 and attempt < self.max_retries:
+                response = await client.request(method, url, **kwargs)
+                if response.status_code >= 500 and can_retry and attempt < max_attempts:
                     logger.warning(
                         "ComfyUI %s %s returned %s (attempt %d/%d)",
                         method,
                         url,
-                        resp.status_code,
+                        response.status_code,
                         attempt,
-                        self.max_retries,
+                        max_attempts,
                     )
                     await asyncio.sleep(self.retry_backoff_seconds * (2 ** (attempt - 1)))
                     continue
-                resp.raise_for_status()
-                return resp
+                response.raise_for_status()
+                return response
             except httpx.TransportError as exc:
                 last_exc = exc
-                if attempt >= self.max_retries:
+                if attempt >= max_attempts:
                     break
                 logger.warning(
                     "Transient transport error on %s %s (attempt %d/%d): %s",
                     method,
                     url,
                     attempt,
-                    self.max_retries,
+                    max_attempts,
                     exc,
                 )
                 await asyncio.sleep(self.retry_backoff_seconds * (2 ** (attempt - 1)))
+
         raise ComfyClientError(
-            f"ComfyUI request {method} {url} failed after {self.max_retries} attempts"
+            f"ComfyUI request {method} {url} failed after {max_attempts} attempt(s)"
         ) from last_exc
 
     async def health_check(self) -> dict[str, Any]:
@@ -323,10 +340,16 @@ class ComfyClient:
         if self.mock:
             return image_path.name
 
-        image_bytes = image_path.read_bytes()
-        files = {"image": (image_path.name, image_bytes, "image/png")}
+        content_type = mimetypes.guess_type(image_path.name)[0] or "application/octet-stream"
+        files = {"image": (image_path.name, image_path.read_bytes(), content_type)}
         data = {"overwrite": "true" if overwrite else "false"}
-        resp = await self._request_with_retry("POST", "/upload/image", files=files, data=data)
+        resp = await self._request_with_retry(
+            "POST",
+            "/upload/image",
+            retryable=overwrite,
+            files=files,
+            data=data,
+        )
         payload = resp.json()
 
         name = payload.get("name", image_path.name)
@@ -353,6 +376,7 @@ class ComfyClient:
     ) -> None:
         """Listen on the ComfyUI WebSocket until ``prompt_id`` finishes, errors, or times out."""
         ws_url = self._ws_url()
+        completed = False
         try:
             async with asyncio.timeout(self.timeout):
                 async with websockets.connect(ws_url, open_timeout=self.timeout) as ws:
@@ -385,7 +409,12 @@ class ComfyClient:
                             and data.get("prompt_id") == prompt_id
                             and data.get("node") is None
                         ):
+                            completed = True
                             return
+            if not completed:
+                raise ComfyClientError(
+                    f"ComfyUI WebSocket closed before prompt_id '{prompt_id}' completed"
+                )
         except TimeoutError as exc:
             raise ComfyTimeoutError(
                 f"ComfyUI execution for prompt_id '{prompt_id}' timed out after {self.timeout}s"
@@ -417,6 +446,16 @@ class ComfyClient:
                     filename = item.get("filename")
                     if not filename:
                         continue
+                    if (
+                        not isinstance(filename, str)
+                        or Path(filename).name != filename
+                        or "/" in filename
+                        or "\\" in filename
+                        or filename in {".", ".."}
+                    ):
+                        raise ComfyClientError(
+                            f"Refusing unsafe ComfyUI output filename: {filename!r}"
+                        )
                     params = {
                         "filename": filename,
                         "subfolder": item.get("subfolder", ""),
