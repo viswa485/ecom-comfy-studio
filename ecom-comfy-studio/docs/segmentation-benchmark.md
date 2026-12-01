@@ -91,7 +91,7 @@ outputs/segmentation-benchmark/
 └── comfyui-downloads/
 ```
 
-The JSON contains per-image metrics, image/mask SHA-256 hashes, workflow hashes, per-run latency and sampled VRAM readings. The CSV is convenient for plotting or spreadsheet analysis.
+The JSON contains per-image metrics, image/mask SHA-256 hashes, workflow hashes, end-to-end runtime and sampled VRAM readings. The CSV is convenient for plotting or spreadsheet analysis.
 
 ## 5. Metrics and performance interpretation
 
@@ -101,12 +101,16 @@ The benchmark reports:
 - **Dice:** twice the intersection divided by the combined foreground areas.
 - **Precision and recall:** foreground false-positive and false-negative behavior.
 - **Boundary F1:** boundary precision/recall with a configurable pixel tolerance (default 2 px).
-- **Inference latency:** wall-clock time for ComfyUI queueing, execution, wait and output download.
+- **End-to-end runtime:** wall-clock time around the full client workflow, including source upload, ComfyUI queue wait, node/model execution, WebSocket/history completion handling, output download and local mask validation. This is not a measure of model-only GPU inference time.
 - **Sampled VRAM delta:** difference between the pre-run device baseline and the maximum sampled device use during the run. Sampling is approximately once per second where ComfyUI responds.
 
 VRAM is an approximate system-level observation, not PyTorch allocator peak memory; it can include other workloads and can miss short spikes. Latency includes queueing, node/model load and client/server overhead (the workflows request model unload after each run). Compare measurements only on the same hardware, ComfyUI version, model revisions and settings; do not compare this cold-load path with warm-cache throughput.
 
-Ranking is only produced when every selected model completed successfully for every image. Primary ordering is mean IoU, then Dice, boundary F1 and median latency. The program's ranking is a convenience calculation, not proof that the selected adapters solve the same semantic task. Apply the cohort and taxonomy rules above before interpreting it; publish separate rankings for different image domains or annotation targets. Inspect per-image failures and qualitative overlays before selecting a production model.
+Ranking is only produced when every selected model completed successfully for every image. Primary ordering is mean IoU, then Dice, boundary F1 and median end-to-end runtime. The program's ranking is a convenience calculation, not proof that the selected adapters solve the same semantic task. Apply the cohort and taxonomy rules above before interpreting it; publish separate rankings for different image domains or annotation targets. Inspect per-image failures and qualitative overlays before selecting a production model.
+
+### Timing semantics
+
+The JSON and CSV field `end_to_end_seconds` measures wall-clock time around the full client call. It includes uploading the source image, queue wait, server-side model/node execution, history/WebSocket completion handling, downloading the result and local mask validation. The benchmark does not yet separate queue wait from actual GPU execution time. Treat this value as pipeline latency, not pure model inference speed.
 
 ## 6. Refine masks
 
