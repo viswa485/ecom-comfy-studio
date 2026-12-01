@@ -92,7 +92,7 @@ Read [the benchmark guide](docs/segmentation-benchmark.md) before running compar
 
 When `--require-consent` is enabled, the runner fails before generation unless each SKU/workflow pair has a valid registry record scoped by consent ID, SKU, purpose, status and timezone-aware validity window.
 
-Each asset gets a QA JSON report and provenance JSON manifest, including SHA-256 hashes for the source, output, workflow and supplied registry snapshot, plus the exact patched workflow snapshot and the ComfyUI version reported by the server. The included `data/consent_registry.demo.json` is synthetic fixture data only; it is not legal evidence.
+Each asset gets a QA JSON report and provenance JSON manifest, including SHA-256 hashes for the source, output, workflow and supplied registry snapshot, plus the exact patched workflow snapshot, the ComfyUI version reported by the server, and each supplied auxiliary workflow input's source path, ComfyUI filename and SHA-256 digest. The included `data/consent_registry.demo.json` is synthetic fixture data only; it is not legal evidence.
 
 ### Human release gate
 
