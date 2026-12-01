@@ -52,6 +52,7 @@ class HumanApprovalRecord(BaseModel):
     asset_id: str
     output_asset_sha256: str
     manifest_sha256: str
+    previous_history_sha256: str
     reviewed_at: str
     signature_algorithm: Literal["HMAC-SHA256"] = "HMAC-SHA256"
     signature: str
@@ -214,6 +215,17 @@ def _manifest_asset_path(manifest_path: Path, manifest: ProvenanceManifest) -> P
     return asset_path
 
 
+def _approval_history_sha256(history: list[dict[str, Any]]) -> str:
+    """Hash the complete previous signed review history for tamper-evident chaining."""
+    canonical = json.dumps(
+        history,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode()
+    return hashlib.sha256(canonical).hexdigest()
+
+
 def _review_evidence_sha256(payload: dict[str, Any]) -> str:
     """Hash immutable provenance fields while excluding mutable review status/history."""
     excluded = {
@@ -280,6 +292,7 @@ def record_human_review(
         asset_id=manifest.asset_id,
         output_asset_sha256=actual_output_hash,
         manifest_sha256=_review_evidence_sha256(payload),
+        previous_history_sha256=_approval_history_sha256(payload.get("approval_history", [])),
         reviewed_at=timestamp,
         signature="pending",
     )
@@ -340,6 +353,10 @@ def verify_human_approval(
             or record.manifest_sha256 != _review_evidence_sha256(payload)
             or not manifest.approval_history
             or manifest.approval_history[-1] != record
+            or record.previous_history_sha256
+            != _approval_history_sha256(
+                [item.model_dump(mode="json") for item in manifest.approval_history[:-1]]
+            )
         ):
             return False
         asset_path = _manifest_asset_path(manifest_path, manifest)
