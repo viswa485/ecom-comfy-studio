@@ -145,4 +145,5 @@ class WorkflowExecutionResult(BaseModel):
     lighting_preset: LightingPresetName
     output_files: list[Path]
     mock_mode: bool
+    auxiliary_inputs: dict[str, dict[str, str]] = Field(default_factory=dict)
     patched_workflow: dict[str, Any] = Field(exclude=True)
