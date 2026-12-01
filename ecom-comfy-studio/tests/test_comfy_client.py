@@ -313,8 +313,8 @@ async def test_avatar_workflow_preserves_static_avatar_and_mask_inputs(
     workflow = result.patched_workflow
     assert workflow["2"]["inputs"]["image"] == sample_studio_image.name
     assert workflow["3"]["inputs"]["image"] == "consented_avatar_base.png"
-    assert workflow["4"]["inputs"]["image"] == "garment_alpha_mask.png"
     assert workflow["5"]["inputs"]["image"] == "avatar_tryon_mask.png"
+    assert "4" not in workflow  # Removed unused/unconnected garment-alpha input.
     assert workflow["9"]["class_type"] == "IPAdapterAdvanced"
     assert workflow["9"]["inputs"]["ipadapter"] == ["20", 0]
     assert workflow["9"]["inputs"]["attn_mask"] == ["5", 1]
