@@ -31,7 +31,8 @@ A generative-media workflow is more than a prompt sent to an image model. A depe
 | Custom ComfyUI nodes | Five V1 nodes for brand prompts, SKU validation, consent, release decisions and camera motion |
 | Visual QA | Resolution, aspect ratio, masked SSIM proxy, color-histogram delta, sharpness and mask coverage; optional externally benchmarked garment masks |
 | Governance | Fail-closed registry verification scoped by consent ID, SKU, purpose, status and validity window |
-| Segmentation | Live comparison of BiRefNet, Clothes Segment and Fashion Segment with IoU, Dice, precision, recall, boundary F1, latency and sampled VRAM |\n| Traceability | SHA-256 hashes for source image, output, workflow, consent-registry snapshot and optional segmentation mask |
+| Segmentation | Live comparison of BiRefNet, Clothes Segment and Fashion Segment with IoU, Dice, precision, recall, boundary F1, latency and sampled VRAM |
+| Traceability | SHA-256 hashes for source image, output, workflow, consent-registry snapshot and optional segmentation mask |
 | Release discipline | QA PASS is not publish approval; a separate human approval signal is required |
 
 ## How the pipeline fits together
