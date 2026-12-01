@@ -1,0 +1,34 @@
+# Architecture and operational boundaries
+
+## Runtime flow
+
+1. **Preflight:** the Typer CLI parses the catalog, resolves image paths, loads API-format workflows and checks their node-link references.
+2. **Consent (optional fail-fast):** when `--require-consent` is used, every catalog/workflow pair is checked against the supplied registry before any generation starts. The purpose is derived from the workflow name.
+3. **Execution:** a bounded async worker set uploads source images, patches dynamic values and submits prompt graphs to ComfyUI. The client tracks WebSocket progress, checks execution history and downloads generated assets.
+4. **QA:** Python evaluates still images or a representative frame from animated/video output. A `RETRY` verdict can trigger a new seed, up to the configured retry count. A `HUMAN_REVIEW` verdict is not auto-retried.
+5. **Evidence:** each output gets a QA JSON report and a provenance JSON manifest containing source/output/workflow hashes and the exact consent-registry snapshot hash (when supplied).
+6. **Release:** a QA PASS remains awaiting human approval. The repository does not publish to a CDN.
+
+## Trust boundaries
+
+- The consent registry is an input supplied by the deploying organization. A string identifier or a JSON file is not, by itself, proof that a real-world consent process is lawful or sufficient.
+- The sample registry is synthetic, intentionally scoped to the sample SKUs and purposes, and marked as demo-only.
+- ComfyUI custom nodes and checkpoints are executable third-party code/model artifacts. Pin versions and verify licenses before deploying them.
+- Prompt strings and source-image paths are customer-controlled inputs; sanitize, authorize and restrict them in a multi-user service.
+- SHA-256 provides integrity evidence for exact bytes. It does not certify the legality, truth or quality of the input record.
+
+## Failure behavior
+
+| Failure | Expected behavior |
+| --- | --- |
+| Consent record missing/expired/revoked/out of scope | Block before generation when `--require-consent` is enabled |
+| Consent registry not supplied | Verification is false; fail-fast mode rejects the batch |
+| ComfyUI transient server/transport issue | Client retries within its configured limit, then returns a job error |
+| QA says RETRY | Batch runner may re-run with a different seed |
+| QA says HUMAN_REVIEW | Keep the result in review status; do not treat as release eligible |
+| QA PASS but no human approval | Release gate remains blocked |
+| Malformed workflow or unresolved node link | Preflight rejects the workflow before generation |
+
+## Monitoring model
+
+The batch summary captures job totals, assets, failures, QA decision counts and per-asset retry attempts. The next production increment should add measured per-workflow wall time, queue wait time, GPU memory/utilization, throughput under representative concurrency and alerting. Those measurements must come from the target ComfyUI host; this repository does not fabricate benchmark numbers.
