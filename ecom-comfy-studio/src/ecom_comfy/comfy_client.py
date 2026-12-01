@@ -642,7 +642,7 @@ class ComfyClient:
             if node.get("class_type") != "LoadImage":
                 continue
             current_name = node.get("inputs", {}).get("image")
-            if current_name not in supplied_auxiliary:
+            if not isinstance(current_name, str) or current_name not in supplied_auxiliary:
                 continue
             auxiliary_path = supplied_auxiliary[str(current_name)]
             if not auxiliary_path.is_file():
