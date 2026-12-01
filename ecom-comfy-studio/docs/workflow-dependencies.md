@@ -19,14 +19,23 @@ The latter three are reusable preflight/review nodes; the existing graphs primar
 | --- | --- | --- |
 | `BiRefNetSegmentation` | BiRefNet custom-node implementation | [ComfyUI-BiRefNet-ZHO](https://github.com/shadel/ComfyUI-BiRefNet-ZHO) or [ComfyUI_BiRefNet_ll](https://github.com/lldacing/ComfyUI_BiRefNet_ll) |
 | `ICLightRelightConditioning` | IC-Light nodes | [ComfyUI-IC-Light-Native](https://github.com/huchenlei/ComfyUI-IC-Light-Native) or [ComfyUI-IC-Light](https://github.com/kijai/ComfyUI-IC-Light) |
-| `SAM2GarmentSegment` | SAM2 segmentation | [ComfyUI-segment-anything-2](https://github.com/kijai/ComfyUI-segment-anything-2) |
-| `IPAdapterGarmentTransfer` | IP-Adapter conditioning | [ComfyUI_IPAdapter_plus](https://github.com/cubiq/ComfyUI_IPAdapter_plus) |
+| `IPAdapterModelLoader`, `IPAdapterAdvanced` | SDXL IP-Adapter Plus image conditioning | [ComfyUI_IPAdapter_plus](https://github.com/cubiq/ComfyUI_IPAdapter_plus) |
 | `CannyEdgePreprocessor`, `OpenposePreprocessor`, `DepthAnythingPreprocessor` | ControlNet auxiliary preprocessors | [comfyui_controlnet_aux](https://github.com/Fannovel16/comfyui_controlnet_aux) |
 | `ADE_LoadAnimateDiffModel`, `ADE_ApplyAnimateDiffModelSimple` | AnimateDiff Evolved | [ComfyUI-AnimateDiff-Evolved](https://github.com/Kosinkadink/ComfyUI-AnimateDiff-Evolved) |
 | `RIFE_VFI` | Frame interpolation | [ComfyUI-Frame-Interpolation](https://github.com/Fannovel16/ComfyUI-Frame-Interpolation) |
 | `VHS_VideoCombine` | Video Helper Suite | [ComfyUI-VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite) |
 
-**Compatibility warning:** the table maps class families to likely upstream packs; it does not certify that the exact class names in these JSON files are exported by every current pack version. In particular, names such as `SAM2GarmentSegment` and `IPAdapterGarmentTransfer` may be wrappers, forks or local aliases. Open each graph in the target ComfyUI UI, search the installed node list for every exact `class_type`, and pin the known-working repository commit. Do not treat this list as an automated installer or a tested lockfile.
+**Compatibility warning:** the table maps the current workflow's class names to likely upstream packs; it does not certify that every class name is exported by every current pack version. Open each graph in the target ComfyUI UI, search the installed node list for every exact `class_type`, and pin the known-working repository commit. Do not treat this list as an automated installer or a tested lockfile.
+
+## Additional input files for the avatar lookbook graph
+
+The Python client uploads the catalog's studio garment image to ComfyUI and patches only the node explicitly tagged with `ecom_param: input_image`. The avatar and mask nodes are deliberately separate inputs and must already exist in ComfyUI's input directory:
+
+- `consented_avatar_base.png` — an approved avatar pose plate with a documented permission scope.
+- `garment_alpha_mask.png` — a prepared mask for the source garment foreground used by the relighting node.
+- `avatar_tryon_mask.png` — a prepared target-region mask for inpainting and IP-Adapter attention.
+
+Prepare masks outside the graph or with a validated segmentation process. Preview mask polarity in ComfyUI before generation; invert where necessary so the intended target region is selected for inpainting. These assets are not included in the repository. The sample catalog does not contain a real avatar or real consent evidence.
 
 ## Model files to provision separately
 
