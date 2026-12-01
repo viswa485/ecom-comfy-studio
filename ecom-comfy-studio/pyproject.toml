@@ -1,7 +1,7 @@
 [project]
 name = "ecom-comfy-studio"
 version = "0.1.0"
-description = "Production-ready fashion e-commerce GenAI pipeline orchestrated via ComfyUI"
+description = "Python orchestration and ComfyUI workflows for fashion e-commerce generative media"
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "MIT" }
