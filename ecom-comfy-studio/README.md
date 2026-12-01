@@ -40,7 +40,7 @@ See [the architecture notes](docs/architecture.md) for failure behavior and trus
 ### Python client and batch orchestration
 
 - Async ComfyUI REST and WebSocket execution client with progress handling and timeouts. Safe/idempotent HTTP operations are retried; generation submission is not automatically retried, to avoid duplicate jobs after an ambiguous network failure.
-- Retry handling for transient HTTP/server failures.
+- Retry handling for safe/idempotent transient HTTP operations; generation submission is not automatically retried after ambiguous failures, to avoid duplicate prompt jobs.
 - Parameterized workflow templates, repeatable seeds and filename prefixes.
 - Bounded SKU × workflow concurrency, per-job error isolation and configurable QA retries.
 - Deterministic `--mock` mode for offline execution without ComfyUI or a GPU.
