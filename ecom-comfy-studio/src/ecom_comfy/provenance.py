@@ -60,6 +60,10 @@ class ProvenanceManifest(BaseModel):
     consent_subject_ref: str | None = None
     consent_evidence_ref: str | None = None
     consent_registry_sha256: str | None = None
+    human_approved: bool = False
+    release_eligible: bool = False
+    release_status: str
+    release_reason: str
     seed: int
     lighting_preset: str
     campaign_brief: str
@@ -99,6 +103,15 @@ def build_provenance_manifest(
         purpose=consent_purpose,
         now=timestamp,
     )
+    if not consent.verified:
+        release_status = "BLOCKED_CONSENT"
+        release_reason = "Consent is not verified against the supplied registry"
+    elif qa_report.decision.value != "PASS":
+        release_status = "QA_REVIEW_REQUIRED"
+        release_reason = f"Automated QA decision is {qa_report.decision.value}"
+    else:
+        release_status = "AWAITING_HUMAN_APPROVAL"
+        release_reason = "Automated QA passed; explicit creative approval is still required"
 
     return ProvenanceManifest(
         asset_id=asset_id,
@@ -116,6 +129,10 @@ def build_provenance_manifest(
         consent_subject_ref=consent.subject_ref,
         consent_evidence_ref=consent.evidence_ref,
         consent_registry_sha256=consent.registry_sha256,
+        human_approved=False,
+        release_eligible=False,
+        release_status=release_status,
+        release_reason=release_reason,
         seed=execution_result.seed,
         lighting_preset=execution_result.lighting_preset.value,
         campaign_brief=catalog_item.campaign_brief,
