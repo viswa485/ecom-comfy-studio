@@ -71,6 +71,8 @@ def verify_registry_consent(registry_json: str, consent_id: str, sku_id: str,
         return False, "consent_evidence_reference_missing"
     if not isinstance(record.get("subject_ref"), str) or not record["subject_ref"].strip():
         return False, "consent_subject_reference_missing"
+    if not isinstance(record.get("source"), str) or not record["source"].strip():
+        return False, "consent_source_missing"
     instant = now or datetime.now(UTC)
     if instant.tzinfo is None:
         return False, "verification_clock_missing_timezone"
