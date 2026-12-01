@@ -227,11 +227,23 @@ def validate_batch_inputs(
     missing_images = [
         f"{item.sku_id} ({item.studio_image_path})"
         for item in catalog_items
-        if not item.studio_image_path.exists()
+        if not item.studio_image_path.is_file()
     ]
     if missing_images:
         raise FileNotFoundError(
             f"Missing studio image file(s): {', '.join(missing_images)}"
+        )
+
+    invalid_images: list[str] = []
+    for item in catalog_items:
+        try:
+            with Image.open(item.studio_image_path) as source_image:
+                source_image.verify()
+        except (OSError, ValueError) as exc:
+            invalid_images.append(f"{item.sku_id} ({item.studio_image_path}: {exc})")
+    if invalid_images:
+        raise ValueError(
+            "Invalid studio image file(s): " + "; ".join(invalid_images)
         )
 
     for wf_path in workflow_paths:
