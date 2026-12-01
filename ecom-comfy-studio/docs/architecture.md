@@ -6,7 +6,7 @@
 2. **Consent (optional fail-fast):** when `--require-consent` is used, every catalog/workflow pair is checked against the supplied registry before any generation starts. The purpose is derived from the workflow name.
 3. **Execution:** a bounded async worker set uploads source images, patches dynamic values and submits prompt graphs to ComfyUI. The client tracks WebSocket progress, checks execution history and downloads generated assets.
 4. **QA:** campaign relocation can use pixel-space metrics only when a validated external garment mask is supplied. The heuristic fallback is diagnostic and forces human review. Avatar and motion workflows always require human review until dedicated semantic and temporal validators exist; the motion evaluator currently samples only a representative frame.
-5. **Evidence:** each output gets a QA JSON report and a provenance JSON manifest containing source/output/workflow hashes, the exact patched workflow snapshot, the ComfyUI version and the consent-registry snapshot hash (when supplied). Model-weight hashes and custom-node revisions still need to be recorded by a deployment-specific lockfile.
+5. **Evidence:** each output gets a QA JSON report and a provenance JSON manifest containing source/output/workflow hashes, the exact patched workflow snapshot, the ComfyUI version, the consent-registry snapshot hash (when supplied), and each uploaded auxiliary input's source path, remote filename and SHA-256 digest. Model-weight hashes and custom-node revisions still need to be recorded by a deployment-specific lockfile.
 6. **Release:** a QA PASS remains awaiting human approval. The repository does not publish to a CDN.
 
 ## Trust boundaries
