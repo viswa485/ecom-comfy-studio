@@ -44,7 +44,7 @@ jobs:
           ecom-comfy refine-mask --help
 
       - name: Lint
-        run: ruff check src tests
+        run: ruff check src tests custom_nodes
 
       - name: Verify installed dependency consistency
         run: python -m pip check
