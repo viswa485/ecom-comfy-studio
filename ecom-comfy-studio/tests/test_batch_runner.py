@@ -274,7 +274,7 @@ def test_catalog_rejects_unsafe_sku_identifiers(tmp_path: Path) -> None:
 
 def test_load_catalog_csv_rejects_empty_rows_and_duplicate_skus(tmp_path: Path) -> None:
     header = (
-        "sku_id,product_category,studio_image_path,campaign_brief,model_consent_id\\n"
+        "sku_id,product_category,studio_image_path,campaign_brief,model_consent_id\n"
     )
     empty_csv = tmp_path / "empty.csv"
     empty_csv.write_text(header, encoding="utf-8")
@@ -284,8 +284,8 @@ def test_load_catalog_csv_rejects_empty_rows_and_duplicate_skus(tmp_path: Path) 
     duplicate_csv = tmp_path / "duplicates.csv"
     duplicate_csv.write_text(
         header
-        + "SKU-01,outerwear,missing.png,lookbook,CONSENT-1\\n"
-        + "sku-01,outerwear,missing.png,lookbook,CONSENT-2\\n",
+        + "SKU-01,outerwear,missing.png,lookbook,CONSENT-1\n"
+        + "sku-01,outerwear,missing.png,lookbook,CONSENT-2\n",
         encoding="utf-8",
     )
     with pytest.raises(ValueError, match="duplicate SKU"):
