@@ -80,39 +80,6 @@
       "ecom_param": "negative_prompt"
     }
   },
-  "8": {
-    "class_type": "ICLightRelightConditioning",
-    "inputs": {
-      "positive": [
-        "6",
-        0
-      ],
-      "negative": [
-        "7",
-        0
-      ],
-      "vae": [
-        "1",
-        2
-      ],
-      "foreground_image": [
-        "2",
-        0
-      ],
-      "foreground_mask": [
-        "4",
-        1
-      ],
-      "lighting_preset": "studio_softbox",
-      "color_temperature_k": 5600,
-      "intensity": 1,
-      "light_direction": "front_45_left"
-    },
-    "_meta": {
-      "title": "Stage 2: Match Avatar & Garment Lighting",
-      "ecom_param": "lighting_preset"
-    }
-  },
   "9": {
     "class_type": "IPAdapterAdvanced",
     "inputs": {
@@ -193,12 +160,12 @@
     "class_type": "ControlNetApplyAdvanced",
     "inputs": {
       "positive": [
-        "8",
+        "6",
         0
       ],
       "negative": [
-        "8",
-        1
+        "7",
+        0
       ],
       "control_net": [
         "12",
