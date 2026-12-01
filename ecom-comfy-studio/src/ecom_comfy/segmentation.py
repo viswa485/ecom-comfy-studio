@@ -30,7 +30,10 @@ MODEL_CONFIGS: dict[str, dict[str, str]] = {
         "display_name": "BiRefNet foreground",
         "node_class": "BiRefNetRMBG",
         "workflow": "04_segmentation_birefnet.json",
-        "scope": "General foreground extraction; comparable to garment masks only on isolated product shots.",
+        "scope": (
+            "General foreground extraction; comparable to garment masks only "
+            "on isolated product shots."
+        ),
     },
     "clothes_segment": {
         "display_name": "Clothes Segment",
@@ -94,8 +97,16 @@ def mask_metrics(
     iou = intersection / union if union else 1.0
     dice_denominator = truth_count + prediction_count
     dice = (2 * intersection / dice_denominator) if dice_denominator else 1.0
-    precision = intersection / prediction_count if prediction_count else (1.0 if not truth_count else 0.0)
-    recall = intersection / truth_count if truth_count else (1.0 if not prediction_count else 0.0)
+    precision = (
+        intersection / prediction_count
+        if prediction_count
+        else (1.0 if not truth_count else 0.0)
+    )
+    recall = (
+        intersection / truth_count
+        if truth_count
+        else (1.0 if not prediction_count else 0.0)
+    )
 
     kernel_size = max(1, boundary_tolerance_px * 2 + 1)
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kernel_size, kernel_size))
@@ -117,8 +128,14 @@ def mask_metrics(
     else:
         truth_dilated = cv2.dilate(truth_boundary.astype(np.uint8), kernel) > 0
         prediction_dilated = cv2.dilate(prediction_boundary.astype(np.uint8), kernel) > 0
-        boundary_precision = float(np.logical_and(prediction_boundary, truth_dilated).sum()) / prediction_boundary_count
-        boundary_recall = float(np.logical_and(truth_boundary, prediction_dilated).sum()) / truth_boundary_count
+        boundary_precision = (
+            float(np.logical_and(prediction_boundary, truth_dilated).sum())
+            / prediction_boundary_count
+        )
+        boundary_recall = (
+            float(np.logical_and(truth_boundary, prediction_dilated).sum())
+            / truth_boundary_count
+        )
         boundary_f1 = (
             2.0 * boundary_precision * boundary_recall / (boundary_precision + boundary_recall)
             if boundary_precision + boundary_recall
@@ -179,7 +196,12 @@ def refine_mask_array(
             component_width = int(stats[label, cv2.CC_STAT_WIDTH])
             component_height = int(stats[label, cv2.CC_STAT_HEIGHT])
             area = int(stats[label, cv2.CC_STAT_AREA])
-            touches_border = x == 0 or y == 0 or x + component_width >= width or y + component_height >= height
+            touches_border = (
+                x == 0
+                or y == 0
+                or x + component_width >= width
+                or y + component_height >= height
+            )
             if not touches_border and area <= max_hole_area:
                 binary[labels == label] = 255
 
@@ -257,6 +279,13 @@ def _percentile(values: list[float], percentile: float) -> float | None:
     return round(float(np.percentile(np.asarray(values, dtype=np.float64), percentile)), 3)
 
 
+def _mean_metric(metrics: list[dict[str, float]], metric_name: str) -> float | None:
+    """Return a rounded mean for one metric, or None when no run succeeded."""
+    if not metrics:
+        return None
+    return round(float(np.mean([row[metric_name] for row in metrics])), 6)
+
+
 def _summarize_model(
     model_id: str,
     rows: list[dict[str, Any]],
@@ -265,7 +294,11 @@ def _summarize_model(
     successful = [row for row in rows if row.get("metrics")]
     metrics = [row["metrics"] for row in successful]
     runtimes = [float(row["inference_seconds"]) for row in successful]
-    vram = [float(row["sampled_vram_delta_mb"]) for row in successful if row.get("sampled_vram_delta_mb") is not None]
+    vram = [
+        float(row["sampled_vram_delta_mb"])
+        for row in successful
+        if row.get("sampled_vram_delta_mb") is not None
+    ]
     is_balanced = len(successful) == expected_samples
     result: dict[str, Any] = {
         "model_id": model_id,
@@ -273,11 +306,11 @@ def _summarize_model(
         "successful_samples": len(successful),
         "expected_samples": expected_samples,
         "balanced": is_balanced,
-        "mean_iou": round(float(np.mean([m["iou"] for m in metrics])), 6) if metrics else None,
-        "mean_dice": round(float(np.mean([m["dice"] for m in metrics])), 6) if metrics else None,
-        "mean_precision": round(float(np.mean([m["precision"] for m in metrics])), 6) if metrics else None,
-        "mean_recall": round(float(np.mean([m["recall"] for m in metrics])), 6) if metrics else None,
-        "mean_boundary_f1": round(float(np.mean([m["boundary_f1"] for m in metrics])), 6) if metrics else None,
+        "mean_iou": _mean_metric(metrics, "iou"),
+        "mean_dice": _mean_metric(metrics, "dice"),
+        "mean_precision": _mean_metric(metrics, "precision"),
+        "mean_recall": _mean_metric(metrics, "recall"),
+        "mean_boundary_f1": _mean_metric(metrics, "boundary_f1"),
         "median_inference_seconds": _percentile(runtimes, 50),
         "p95_inference_seconds": _percentile(runtimes, 95),
         "max_sampled_vram_delta_mb": round(max(vram), 3) if vram else None,
@@ -381,7 +414,11 @@ async def run_live_segmentation_benchmark(
         server_info = {
             "comfyui_version": initial_stats.get("system", {}).get("comfyui_version"),
             "devices": [
-                {"name": device.get("name"), "type": device.get("type"), "vram_total_bytes": device.get("vram_total")}
+                {
+                    "name": device.get("name"),
+                    "type": device.get("type"),
+                    "vram_total_bytes": device.get("vram_total"),
+                }
                 for device in initial_stats.get("devices", [])
             ],
         }
@@ -389,7 +426,6 @@ async def run_live_segmentation_benchmark(
         for image_path, ground_truth_path in samples:
             ground_truth = load_binary_mask(ground_truth_path)
             for model_id in selected_models:
-                config = MODEL_CONFIGS[model_id]
                 model_output_dir = prediction_root / model_id
                 model_output_dir.mkdir(parents=True, exist_ok=True)
                 final_mask_path = model_output_dir / f"{image_path.stem}.png"
@@ -409,7 +445,10 @@ async def run_live_segmentation_benchmark(
                     execution = await client.execute_workflow(
                         workflow_path,
                         input_image_path=image_path,
-                        prompt="Fashion e-commerce garment segmentation benchmark. Preserve the exact product boundary.",
+                        prompt=(
+                            "Fashion e-commerce garment segmentation benchmark. "
+                            "Preserve the exact product boundary."
+                        ),
                         seed=42,
                         output_dir=output_dir / "comfyui-downloads" / model_id / image_path.stem,
                         filename_prefix=f"{model_id}_{image_path.stem}",
@@ -431,7 +470,9 @@ async def run_live_segmentation_benchmark(
                     shutil.copy2(generated_path, final_mask_path)
                     final_stats = await client.health_check()
                     final_used = _vram_used_mb(final_stats)
-                    observed_values = samples_vram + ([final_used] if final_used is not None else [])
+                    observed_values = samples_vram + (
+                        [final_used] if final_used is not None else []
+                    )
                     sampled_delta = (
                         round(max(0.0, max(observed_values) - baseline), 3)
                         if baseline is not None and observed_values else None
@@ -446,8 +487,12 @@ async def run_live_segmentation_benchmark(
                         "prediction_mask_sha256": _sha256(final_mask_path),
                         "workflow_hash": execution.workflow_hash,
                         "inference_seconds": round(elapsed, 3),
-                        "baseline_vram_used_mb": round(baseline, 3) if baseline is not None else None,
-                        "observed_vram_used_mb_max": round(max(observed_values), 3) if observed_values else None,
+                        "baseline_vram_used_mb": (
+                            round(baseline, 3) if baseline is not None else None
+                        ),
+                        "observed_vram_used_mb_max": (
+                            round(max(observed_values), 3) if observed_values else None
+                        ),
                         "sampled_vram_delta_mb": sampled_delta,
                         "metrics": mask_metrics(
                             ground_truth,
@@ -456,7 +501,11 @@ async def run_live_segmentation_benchmark(
                         ),
                     })
                 except Exception as exc:
-                    logger.exception("Segmentation benchmark failed: model=%s image=%s", model_id, image_path.name)
+                    logger.exception(
+                        "Segmentation benchmark failed: model=%s image=%s",
+                        model_id,
+                        image_path.name,
+                    )
                     rows_by_model[model_id].append({
                         "sample_id": image_path.stem,
                         "image_path": str(image_path),
@@ -504,10 +553,16 @@ async def run_live_segmentation_benchmark(
             "boundary_tolerance_px": boundary_tolerance_px,
             "comparison_balanced": balanced,
             "ranking_criterion": "mean IoU, then Dice, boundary F1, then median inference time",
-            "vram_measurement": "sampled system_stats delta from the pre-run baseline; approximate, not allocator peak",
+            "vram_measurement": (
+                "sampled system_stats delta from the pre-run baseline; "
+                "approximate, not allocator peak"
+            ),
             "limitations": [
                 "Use the same annotation target and image set for every model.",
-                "BiRefNet is foreground extraction; it is only a garment-mask comparator on isolated product images.",
+                (
+                    "BiRefNet is foreground extraction; it is only a garment-mask "
+                    "comparator on isolated product images."
+                ),
                 "Sampled VRAM is approximate and can include other ComfyUI workloads.",
                 "Scores describe this dataset and these settings, not universal model quality.",
             ],
@@ -565,8 +620,16 @@ def write_benchmark_markdown(report: dict[str, Any], output_path: Path) -> Path:
             str(item["mean_iou"] if item["mean_iou"] is not None else "n/a"),
             str(item["mean_dice"] if item["mean_dice"] is not None else "n/a"),
             str(item["mean_boundary_f1"] if item["mean_boundary_f1"] is not None else "n/a"),
-            str(item["median_inference_seconds"] if item["median_inference_seconds"] is not None else "n/a"),
-            str(item["max_sampled_vram_delta_mb"] if item["max_sampled_vram_delta_mb"] is not None else "n/a"),
+            str(
+                item["median_inference_seconds"]
+                if item["median_inference_seconds"] is not None
+                else "n/a"
+            ),
+            str(
+                item["max_sampled_vram_delta_mb"]
+                if item["max_sampled_vram_delta_mb"] is not None
+                else "n/a"
+            ),
         ]
         lines.append("| " + " | ".join(values) + " |")
     lines.extend(["", "## Interpretation", ""])
@@ -578,7 +641,10 @@ def write_benchmark_markdown(report: dict[str, Any], output_path: Path) -> Path:
         lines.append("No overall rank is published because one or more model/image runs failed.")
     lines.extend([
         "",
-        "These are dataset-specific results. Review the per-sample CSV and masks before selecting a model.",
+        (
+            "These are dataset-specific results. Review the per-sample CSV and masks "
+            "before selecting a model."
+        ),
         "Sampled VRAM delta is approximate; it is not a GPU allocator peak measurement.",
         "",
     ])
