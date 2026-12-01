@@ -23,6 +23,10 @@ class QAThresholds(BaseModel):
     ssim_retry_min: float = Field(default=0.65, ge=0.0, le=1.0)
     color_delta_pass_max: float = Field(default=0.15, ge=0.0, le=1.0)
     color_delta_retry_max: float = Field(default=0.30, ge=0.0, le=1.0)
+    sharpness_ratio_retry_min: float = Field(default=0.55, ge=0.0)
+    sharpness_ratio_review_min: float = Field(default=0.25, ge=0.0)
+    min_mask_coverage: float = Field(default=0.03, ge=0.0, le=1.0)
+    max_mask_coverage: float = Field(default=0.95, ge=0.0, le=1.0)
     min_width: int = Field(default=512, ge=1)
     min_height: int = Field(default=512, ge=1)
     max_aspect_ratio_delta: float = Field(default=0.05, ge=0.0)
@@ -34,6 +38,16 @@ class QAThresholds(BaseModel):
             raise ValueError("ssim_retry_min must be <= ssim_pass_min")
         if self.color_delta_pass_max > self.color_delta_retry_max:
             raise ValueError("color_delta_pass_max must be <= color_delta_retry_max")
+        if self.sharpness_ratio_review_min > self.sharpness_ratio_retry_min:
+            raise ValueError(
+                "sharpness_ratio_review_min must be <= sharpness_ratio_retry_min"
+            )
+        if self.min_mask_coverage >= self.max_mask_coverage:
+            raise ValueError("min_mask_coverage must be < max_mask_coverage")
+        if self.max_aspect_ratio_delta > self.severe_aspect_ratio_delta:
+            raise ValueError(
+                "max_aspect_ratio_delta must be <= severe_aspect_ratio_delta"
+            )
         return self
 
 
@@ -240,6 +254,24 @@ def classify_qa_metrics(
             f"{thresholds.max_aspect_ratio_delta:.4f}"
         )
 
+    mask_reliable = (
+        thresholds.min_mask_coverage
+        <= metrics.garment_mask_coverage
+        <= thresholds.max_mask_coverage
+    )
+    if not mask_reliable:
+        reasons.append(
+            f"Garment mask coverage {metrics.garment_mask_coverage:.4f} is outside "
+            f"the reliable range [{thresholds.min_mask_coverage:.4f}, "
+            f"{thresholds.max_mask_coverage:.4f}]"
+        )
+
+    if metrics.sharpness_ratio < thresholds.sharpness_ratio_retry_min:
+        reasons.append(
+            f"Sharpness ratio {metrics.sharpness_ratio:.4f} is below "
+            f"{thresholds.sharpness_ratio_retry_min:.4f}"
+        )
+
     if metrics.ssim_garment < thresholds.ssim_retry_min:
         reasons.append(
             f"Garment SSIM {metrics.ssim_garment:.4f} below critical floor "
@@ -263,7 +295,9 @@ def classify_qa_metrics(
         )
 
     if (
-        metrics.ssim_garment < thresholds.ssim_retry_min
+        not mask_reliable
+        or metrics.sharpness_ratio < thresholds.sharpness_ratio_review_min
+        or metrics.ssim_garment < thresholds.ssim_retry_min
         or metrics.color_histogram_delta > thresholds.color_delta_retry_max
         or metrics.aspect_ratio_delta > thresholds.severe_aspect_ratio_delta
     ):
@@ -272,12 +306,15 @@ def classify_qa_metrics(
     if (
         not metrics.resolution_ok
         or not metrics.aspect_ratio_ok
+        or metrics.sharpness_ratio < thresholds.sharpness_ratio_retry_min
         or metrics.ssim_garment < thresholds.ssim_pass_min
         or metrics.color_histogram_delta > thresholds.color_delta_pass_max
     ):
         return QADecision.RETRY, reasons
 
-    return QADecision.PASS, ["All garment fidelity, color, and geometry checks passed"]
+    return QADecision.PASS, [
+        "Configured image-quality, mask, garment-appearance, color, and geometry checks passed"
+    ]
 
 
 def evaluate_asset(
