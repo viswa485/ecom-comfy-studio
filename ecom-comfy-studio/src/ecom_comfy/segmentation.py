@@ -293,7 +293,7 @@ def _summarize_model(
 ) -> dict[str, Any]:
     successful = [row for row in rows if row.get("metrics")]
     metrics = [row["metrics"] for row in successful]
-    runtimes = [float(row["inference_seconds"]) for row in successful]
+    runtimes = [float(row["end_to_end_seconds"]) for row in successful]
     vram = [
         float(row["sampled_vram_delta_mb"])
         for row in successful
@@ -311,8 +311,8 @@ def _summarize_model(
         "mean_precision": _mean_metric(metrics, "precision"),
         "mean_recall": _mean_metric(metrics, "recall"),
         "mean_boundary_f1": _mean_metric(metrics, "boundary_f1"),
-        "median_inference_seconds": _percentile(runtimes, 50),
-        "p95_inference_seconds": _percentile(runtimes, 95),
+        "median_end_to_end_seconds": _percentile(runtimes, 50),
+        "p95_end_to_end_seconds": _percentile(runtimes, 95),
         "max_sampled_vram_delta_mb": round(max(vram), 3) if vram else None,
     }
     return result
@@ -487,7 +487,7 @@ async def run_live_segmentation_benchmark(
                         "ground_truth_mask_sha256": _sha256(ground_truth_path),
                         "prediction_mask_sha256": _sha256(final_mask_path),
                         "workflow_hash": execution.workflow_hash,
-                        "inference_seconds": round(elapsed, 3),
+                        "end_to_end_seconds": round(elapsed, 3),
                         "baseline_vram_used_mb": (
                             round(baseline, 3) if baseline is not None else None
                         ),
@@ -533,7 +533,7 @@ async def run_live_segmentation_benchmark(
                 -(item["mean_iou"] or 0.0),
                 -(item["mean_dice"] or 0.0),
                 -(item["mean_boundary_f1"] or 0.0),
-                item["median_inference_seconds"] or float("inf"),
+                item["median_end_to_end_seconds"] or float("inf"),
             ),
         )
         for rank, item in enumerate(ranked, start=1):
@@ -553,7 +553,7 @@ async def run_live_segmentation_benchmark(
             "mock": False,
             "boundary_tolerance_px": boundary_tolerance_px,
             "comparison_balanced": balanced,
-            "ranking_criterion": "mean IoU, then Dice, boundary F1, then median inference time",
+            "ranking_criterion": "mean IoU, then Dice, boundary F1, then median end-to-end runtime",
             "vram_measurement": (
                 "sampled system_stats delta from the pre-run baseline; "
                 "approximate, not allocator peak"
@@ -579,7 +579,7 @@ async def run_live_segmentation_benchmark(
         writer = csv.DictWriter(
             stream,
             fieldnames=[
-                "sample_id", "model_id", "inference_seconds",
+                "sample_id", "model_id", "end_to_end_seconds",
                 "observed_vram_used_mb_max", "sampled_vram_delta_mb",
                 "iou", "dice", "precision", "recall", "boundary_f1",
                 "prediction_mask_path", "error",
@@ -592,7 +592,7 @@ async def run_live_segmentation_benchmark(
                 writer.writerow({
                     "sample_id": row["sample_id"],
                     "model_id": model_id,
-                    "inference_seconds": row.get("inference_seconds"),
+                    "end_to_end_seconds": row.get("end_to_end_seconds"),
                     "observed_vram_used_mb_max": row.get("observed_vram_used_mb_max"),
                     "sampled_vram_delta_mb": row.get("sampled_vram_delta_mb"),
                     **metric_values,
@@ -622,8 +622,8 @@ def write_benchmark_markdown(report: dict[str, Any], output_path: Path) -> Path:
             str(item["mean_dice"] if item["mean_dice"] is not None else "n/a"),
             str(item["mean_boundary_f1"] if item["mean_boundary_f1"] is not None else "n/a"),
             str(
-                item["median_inference_seconds"]
-                if item["median_inference_seconds"] is not None
+                item["median_end_to_end_seconds"]
+                if item["median_end_to_end_seconds"] is not None
                 else "n/a"
             ),
             str(
