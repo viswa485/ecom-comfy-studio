@@ -29,16 +29,6 @@
       "title": "Load Consented Digital Avatar Pose Plate"
     }
   },
-  "4": {
-    "class_type": "LoadImage",
-    "inputs": {
-      "image": "garment_alpha_mask.png",
-      "upload": "image"
-    },
-    "_meta": {
-      "title": "Load Prepared Garment Alpha Mask"
-    }
-  },
   "5": {
     "class_type": "LoadImage",
     "inputs": {
