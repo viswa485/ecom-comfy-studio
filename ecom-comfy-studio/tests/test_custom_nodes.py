@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import numpy as np
 from datetime import UTC, datetime
 from pathlib import Path
+
+import numpy as np
 
 
 NODE_FILE = (
@@ -109,7 +110,7 @@ def test_camera_motion_creates_a_deterministic_frame_sequence() -> None:
         frame_count=5,
         zoom_start=1.0,
         zoom_end=1.12,
-        pan_x_start=-0.01,
+        pan_x_start=0.0,
         pan_x_end=0.01,
         pan_y_start=0.0,
         pan_y_end=-0.01,
