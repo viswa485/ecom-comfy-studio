@@ -421,6 +421,86 @@ class ComfyClient:
                 return False
             await asyncio.sleep(0.25)
 
+    async def _consume_websocket(
+        self,
+        ws: Any,
+        prompt_id: str,
+        *,
+        on_progress: Callable[[int, int], None] | None = None,
+    ) -> None:
+        """Consume events for one prompt on an already-connected WebSocket."""
+        async for raw_msg in ws:
+            if isinstance(raw_msg, bytes):
+                continue
+            event = json.loads(raw_msg)
+            msg_type = event.get("type")
+            data = event.get("data", {})
+
+            if (
+                msg_type == "progress"
+                and on_progress is not None
+                and data.get("prompt_id") in {None, prompt_id}
+            ):
+                val = int(data.get("value", 0))
+                max_val = int(data.get("max", 0))
+                if max_val > 0:
+                    on_progress(val, max_val)
+
+            if msg_type == "execution_error" and data.get("prompt_id") == prompt_id:
+                raise ComfyExecutionError(
+                    f"ComfyUI execution failed on node {data.get('node_id')}: "
+                    f"{data.get('exception_message', 'unknown error')}"
+                )
+
+            if (
+                msg_type == "executing"
+                and data.get("prompt_id") == prompt_id
+                and data.get("node") is None
+            ):
+                return
+
+        if await self._wait_for_history_completion(prompt_id):
+            return
+        raise ComfyClientError(
+            f"ComfyUI WebSocket closed before prompt_id '{prompt_id}' completed"
+        )
+
+    async def queue_prompt_and_wait(
+        self,
+        workflow: dict[str, Any],
+        *,
+        client_id: str | None = None,
+        on_progress: Callable[[int, int], None] | None = None,
+    ) -> str:
+        """Connect first, queue second, and consume completion events for this prompt."""
+        session_id = client_id or uuid.uuid4().hex
+        prompt_id: str | None = None
+        try:
+            async with asyncio.timeout(self.timeout):
+                async with websockets.connect(
+                    self._ws_url(session_id),
+                    open_timeout=self.timeout,
+                ) as ws:
+                    # Connecting before POST /prompt ensures fast jobs cannot finish
+                    # before their event listener is registered.
+                    prompt_id = await self.queue_prompt(workflow, client_id=session_id)
+                    await self._consume_websocket(ws, prompt_id, on_progress=on_progress)
+                    return prompt_id
+        except websockets.ConnectionClosed as exc:
+            if prompt_id is not None and await self._wait_for_history_completion(prompt_id):
+                return prompt_id
+            raise ComfyClientError(
+                f"ComfyUI WebSocket disconnected before prompt_id "
+                f"'{prompt_id or 'unknown'}' completed"
+            ) from exc
+        except TimeoutError as exc:
+            if prompt_id is not None and await self._history_completed(prompt_id):
+                return prompt_id
+            raise ComfyTimeoutError(
+                f"ComfyUI execution for prompt_id '{prompt_id or 'unknown'}' "
+                f"timed out after {self.timeout}s"
+            ) from exc
+
     async def wait_for_completion(
         self,
         prompt_id: str,
@@ -428,49 +508,16 @@ class ComfyClient:
         on_progress: Callable[[int, int], None] | None = None,
         client_id: str | None = None,
     ) -> None:
-        """Listen for execution events, checking history to cover fast jobs and WS disconnects."""
-        ws_url = self._ws_url(client_id)
+        """Listen for a previously queued prompt, with history recovery for fast jobs."""
         try:
             async with asyncio.timeout(self.timeout):
-                async with websockets.connect(ws_url, open_timeout=self.timeout) as ws:
-                    # The prompt may have completed between queue submission and WS setup.
+                async with websockets.connect(
+                    self._ws_url(client_id),
+                    open_timeout=self.timeout,
+                ) as ws:
                     if await self._history_completed(prompt_id):
                         return
-                    async for raw_msg in ws:
-                        if isinstance(raw_msg, bytes):
-                            continue
-                        event = json.loads(raw_msg)
-                        msg_type = event.get("type")
-                        data = event.get("data", {})
-
-                        if (
-                            msg_type == "progress"
-                            and on_progress is not None
-                            and data.get("prompt_id") in {None, prompt_id}
-                        ):
-                            val = int(data.get("value", 0))
-                            max_val = int(data.get("max", 0))
-                            if max_val > 0:
-                                on_progress(val, max_val)
-
-                        if msg_type == "execution_error" and data.get("prompt_id") == prompt_id:
-                            raise ComfyExecutionError(
-                                f"ComfyUI execution failed on node {data.get('node_id')}: "
-                                f"{data.get('exception_message', 'unknown error')}"
-                            )
-
-                        if (
-                            msg_type == "executing"
-                            and data.get("prompt_id") == prompt_id
-                            and data.get("node") is None
-                        ):
-                            return
-
-                    if await self._wait_for_history_completion(prompt_id):
-                        return
-                    raise ComfyClientError(
-                        f"ComfyUI WebSocket closed before prompt_id '{prompt_id}' completed"
-                    )
+                    await self._consume_websocket(ws, prompt_id, on_progress=on_progress)
         except websockets.ConnectionClosed as exc:
             if await self._wait_for_history_completion(prompt_id):
                 return
@@ -589,11 +636,10 @@ class ComfyClient:
             # ComfyUI replaces an existing WebSocket registered with the same clientId.
             # Each workflow execution therefore gets a distinct identity.
             execution_client_id = uuid.uuid4().hex
-            prompt_id = await self.queue_prompt(patched, client_id=execution_client_id)
-            await self.wait_for_completion(
-                prompt_id,
-                on_progress=on_progress,
+            prompt_id = await self.queue_prompt_and_wait(
+                patched,
                 client_id=execution_client_id,
+                on_progress=on_progress,
             )
             history_entry = await self.get_history(prompt_id)
             output_files = await self.download_outputs(history_entry, output_dir)
