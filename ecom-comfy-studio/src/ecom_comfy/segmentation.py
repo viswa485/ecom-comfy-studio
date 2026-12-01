@@ -394,10 +394,11 @@ async def run_live_segmentation_benchmark(
                 stop_event = asyncio.Event()
                 monitor: asyncio.Task[None] | None = None
                 baseline: float | None = None
-                started = time.perf_counter()
+                started = 0.0
                 try:
                     baseline_stats = await client.health_check()
                     baseline = _vram_used_mb(baseline_stats)
+                    started = time.perf_counter()
                     monitor = asyncio.create_task(
                         _sample_vram(client, stop_event, samples_vram)
                     )
