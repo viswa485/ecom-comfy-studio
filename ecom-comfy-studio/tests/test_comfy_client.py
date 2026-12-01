@@ -231,3 +231,25 @@ async def test_wait_for_completion_handles_progress_and_execution_error(
     )
     with pytest.raises(ComfyExecutionError, match="OOM"):
         await client.wait_for_completion("p2")
+
+
+
+def test_all_workflows_integrate_the_repository_brand_prompt_node(
+    workflows_dir: Path,
+) -> None:
+    for workflow_path in sorted(workflows_dir.glob("*.json")):
+        workflow = load_workflow(workflow_path)
+        brand_nodes = [
+            (node_id, node)
+            for node_id, node in workflow.items()
+            if node["class_type"] == "EcomBrandPrompt"
+        ]
+        assert len(brand_nodes) == 1, workflow_path.name
+        brand_id, _ = brand_nodes[0]
+        positive_prompt_nodes = [
+            node
+            for node in workflow.values()
+            if node.get("_meta", {}).get("ecom_param") == "prompt"
+        ]
+        assert len(positive_prompt_nodes) == 1, workflow_path.name
+        assert positive_prompt_nodes[0]["inputs"]["text"] == [brand_id, 0]
