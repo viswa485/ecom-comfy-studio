@@ -123,7 +123,15 @@ def patch_workflow(
         ) and "image" in inputs:
             inputs["image"] = input_image_name
 
-        # 2. Positive prompt node
+        # 2. Brand prompt node (ComfyUI custom node supplied by this repository)
+        if param_tag == "brand_prompt" or class_type == "EcomBrandPrompt":
+            if "campaign_brief" in inputs:
+                inputs["campaign_brief"] = _render_prompt_text(
+                    str(inputs["campaign_brief"]), prompt, lighting_cfg
+                )
+
+        # 3. Positive prompt node. A linked input must remain a ComfyUI link;
+        # the upstream EcomBrandPrompt node owns the dynamic prompt in that case.
         if param_tag == "prompt" or (
             param_tag is None
             and class_type == "CLIPTextEncode"
@@ -132,9 +140,17 @@ def patch_workflow(
         ):
             target_key = "text" if "text" in inputs else "prompt" if "prompt" in inputs else None
             if target_key is not None:
-                inputs[target_key] = _render_prompt_text(
-                    str(inputs[target_key]), prompt, lighting_cfg
+                value = inputs[target_key]
+                is_link = (
+                    isinstance(value, list)
+                    and len(value) == 2
+                    and isinstance(value[0], str)
+                    and value[0] in patched
                 )
+                if not is_link:
+                    inputs[target_key] = _render_prompt_text(
+                        str(value), prompt, lighting_cfg
+                    )
 
         # 3. Optional negative prompt override
         if (
