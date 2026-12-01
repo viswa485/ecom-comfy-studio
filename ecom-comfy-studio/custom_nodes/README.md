@@ -17,7 +17,7 @@ unit-testable without starting ComfyUI.
 Copy the `ecom_studio_nodes` directory into your ComfyUI installation:
 
 ```bash
-cp -R ecom_studio_nodes "$COMFYUI_ROOT/custom_nodes/"
+cp -R custom_nodes/ecom_studio_nodes "$COMFYUI_ROOT/custom_nodes/"
 ```
 
 Restart ComfyUI and confirm the nodes appear under **Ecom Studio**.
@@ -29,6 +29,10 @@ Restart ComfyUI and confirm the nodes appear under **Ecom Studio**.
   consent system in a real deployment.
 - The included demo registry is synthetic test data only. It is not legal evidence.
 - The release node deliberately blocks a `PASS` asset until a human approval signal
-  is supplied. It does not publish to a CDN or replace a production approval system.
+  is supplied. This is a graph-level guardrail, not an access-control boundary: a
+  Boolean widget can be changed by an operator. Production approval must be emitted by
+  an authenticated review service and checked by trusted orchestration.
+- The Python batch runner independently verifies the registry before generation when
+  `--require-consent` is used. Do not treat a hand-edited workflow Boolean as consent evidence.
 - This package is designed for ComfyUI's V1 custom-node interface. It has not yet
   been smoke-tested inside a live ComfyUI installation in this change set.
