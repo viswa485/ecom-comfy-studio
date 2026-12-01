@@ -41,7 +41,8 @@ Other graph classes are expected to come from ComfyUI core. Verify the exact nod
 | `ip-adapter-plus_sdxl_vit-h.safetensors` | Avatar lookbook | SDXL IP-Adapter Plus |
 | `4x-UltraSharp.pth` | Campaign and avatar | Upscale model |
 | `1038lab/BiRefNet` (`BiRefNet-general`) | Campaign relocation + benchmark | BiRefNet model repository used by the upstream `BiRefNetRMBG` adapter |
-| `1038lab/segformer_clothes` | Segmentation benchmark | SegFormer clothing parser loaded by `ClothesSegment` |\n| `1038lab/segformer_fashion` | Segmentation benchmark | SegFormer fashion parser loaded by `FashionSegmentClothing` |
+| `1038lab/segformer_clothes` | Segmentation benchmark | SegFormer clothing parser loaded by `ClothesSegment` |
+| `1038lab/segformer_fashion` | Segmentation benchmark | SegFormer fashion parser loaded by `FashionSegmentClothing` |
 
 These weights are not bundled. Place each file in the folder expected by its node pack, verify its source/license and record its SHA-256 hash in the deployment model manifest.
 
@@ -76,7 +77,7 @@ The new benchmark workflows are deliberately isolated in `workflows/segmentation
 1. Start ComfyUI and inspect custom-node import logs.
 2. Confirm `EcomBrandPrompt` and `EcomCameraMotion` appear in the **Ecom Studio** category.
 3. Validate `01_campaign_relocation.json` and the BiRefNet class/model.
-4. Validate `02_digital_avatar_lookbook.json` with both auxiliary avatar files in ComfyUI's input directory.
+4. Validate `02_digital_avatar_lookbook.json` using `--workflow-inputs-dir` or with both auxiliary avatar files preloaded in ComfyUI's input directory.
 5. Validate `03_motion_from_stills.json`, including frame count and MP4 export.
 6. Run one SKU per workflow before increasing concurrency.
 7. Record ComfyUI version, node-pack commit SHAs, model hashes, settings and QA output. The provenance manifest records the ComfyUI version and exact patched workflow graph, but upstream node/model revisions still require a deployment lockfile.
