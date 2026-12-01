@@ -65,7 +65,7 @@ jobs:
           python scripts/render_mock_run_screenshot.py             outputs/demo/batch_summary.json             docs/screenshots/mock-run-report.png
 
       - name: Upload mock-run screenshot
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ecom-comfy-studio-demo-screenshot
           path: ecom-comfy-studio/docs/screenshots/mock-run-report.png
