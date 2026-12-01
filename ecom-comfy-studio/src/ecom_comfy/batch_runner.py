@@ -313,8 +313,9 @@ async def run_batch_async(
     total_jobs = len(catalog_items) * len(workflow_paths)
 
     async with ComfyClient(base_url=comfy_url, mock=mock) as client:
-        if not mock:
-            await client.health_check()
+        runtime_stats = await client.health_check()
+        runtime_system = runtime_stats.get("system") or {}
+        comfyui_version = str(runtime_system.get("comfyui_version") or "unknown")
 
         with Progress(
             SpinnerColumn(),
@@ -410,6 +411,7 @@ async def run_batch_async(
                                 qa_report=qa_report,
                                 consent_registry_path=consent_registry_path,
                                 consent_purpose=workflow_consent_purpose(wf_path.stem),
+                                comfyui_version=comfyui_version,
                                 segmentation_mask_path=segmentation_mask_path,
                                 segmentation_model=(
                                     segmentation_model
@@ -462,15 +464,36 @@ async def run_batch_async(
                     finally:
                         progress.advance(progress_task)
 
-            tasks = [
-                _process_job(job_idx, item, wf_path)
+            # Keep only a fixed number of worker tasks alive. A semaphore limits active
+            # generation, but gather(all_jobs) still allocates one coroutine per catalog
+            # row; the queue keeps memory bounded for large catalogs.
+            jobs = [
+                (job_idx, item, wf_path)
                 for job_idx, (item, wf_path) in enumerate(
                     (item, wf_path) for item in catalog_items for wf_path in workflow_paths
                 )
             ]
-            nested = await asyncio.gather(*tasks)
-            for chunk in nested:
-                asset_summaries.extend(chunk)
+            job_queue: asyncio.Queue[tuple[int, CatalogItem, Path] | None] = asyncio.Queue()
+            for job in jobs:
+                job_queue.put_nowait(job)
+            worker_count = min(max(1, concurrency), total_jobs)
+            for _ in range(worker_count):
+                job_queue.put_nowait(None)
+
+            async def _worker() -> None:
+                while True:
+                    job = await job_queue.get()
+                    try:
+                        if job is None:
+                            return
+                        chunk = await _process_job(*job)
+                        asset_summaries.extend(chunk)
+                    finally:
+                        job_queue.task_done()
+
+            workers = [asyncio.create_task(_worker()) for _ in range(worker_count)]
+            await job_queue.join()
+            await asyncio.gather(*workers)
 
     counts = {d.value: 0 for d in QADecision}
     for entry in asset_summaries:
