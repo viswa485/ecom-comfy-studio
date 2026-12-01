@@ -21,6 +21,12 @@ from ecom_comfy.consent import verify_consent, workflow_consent_purpose
 from ecom_comfy.models import CatalogItem, LightingPresetName, QADecision
 from ecom_comfy.provenance import build_provenance_manifest, write_provenance_manifest
 from ecom_comfy.qa_gate import QAThresholds, evaluate_asset, write_qa_report
+from ecom_comfy.segmentation import (
+    MODEL_CONFIGS,
+    refine_mask_file,
+    run_live_segmentation_benchmark,
+    write_benchmark_markdown,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -156,10 +162,26 @@ def validate_batch_inputs(
     selected_workflows: list[str] | None = None,
     require_consent: bool = False,
     consent_registry_path: Path | None = None,
+    segmentation_mask_dir: Path | None = None,
 ) -> tuple[list[CatalogItem], list[Path]]:
     """Validate CSV rows, studio image paths, workflow JSONs, and consent policy."""
     catalog_items = load_catalog_csv(csv_path)
     workflow_paths = discover_workflows(workflows_dir, selected_workflows)
+
+    if segmentation_mask_dir is not None:
+        if not segmentation_mask_dir.is_dir():
+            raise FileNotFoundError(
+                f"Segmentation mask directory not found: {segmentation_mask_dir}"
+            )
+        missing_masks = [
+            f"{item.sku_id} ({segmentation_mask_dir / (item.sku_id + '.png')})"
+            for item in catalog_items
+            if not (segmentation_mask_dir / f"{item.sku_id}.png").is_file()
+        ]
+        if missing_masks:
+            raise FileNotFoundError(
+                "Missing segmentation mask(s): " + ", ".join(missing_masks)
+            )
 
     missing_images = [
         f"{item.sku_id} ({item.studio_image_path})"
@@ -214,6 +236,8 @@ async def run_batch_async(
     max_retries: int = 1,
     require_consent: bool = False,
     consent_registry_path: Path | None = None,
+    segmentation_mask_dir: Path | None = None,
+    segmentation_model: str = "external_comfyui_mask",
     thresholds: QAThresholds | None = None,
     show_progress: bool = False,
 ) -> BatchRunSummary:
@@ -224,6 +248,7 @@ async def run_batch_async(
         selected_workflows=selected_workflows,
         require_consent=require_consent,
         consent_registry_path=consent_registry_path,
+        segmentation_mask_dir=segmentation_mask_dir,
     )
     qa_cfg = thresholds or QAThresholds()
     batch_started = time.perf_counter()
@@ -261,6 +286,10 @@ async def run_batch_async(
                         f"{item.product_category} fashion product photography, "
                         f"{item.campaign_brief}"
                     )
+                    segmentation_mask_path = (
+                        segmentation_mask_dir / f"{item.sku_id}.png"
+                        if segmentation_mask_dir is not None else None
+                    )
                     max_attempts = max(1, 1 + max_retries)
                     try:
                         final_exec = None
@@ -285,6 +314,7 @@ async def run_batch_async(
                                     workflow_name=wf_path.stem,
                                     reference_image_path=item.studio_image_path,
                                     generated_asset_path=asset_path,
+                                    mask_path=segmentation_mask_path,
                                     thresholds=qa_cfg,
                                 )
                                 for asset_path in exec_res.output_files
@@ -320,6 +350,10 @@ async def run_batch_async(
                                 qa_report=qa_report,
                                 consent_registry_path=consent_registry_path,
                                 consent_purpose=workflow_consent_purpose(wf_path.stem),
+                                segmentation_mask_path=segmentation_mask_path,
+                                segmentation_model=(
+                                    segmentation_model if segmentation_mask_path is not None else None
+                                ),
                             )
                             prov_path = write_provenance_manifest(
                                 manifest,
@@ -334,6 +368,12 @@ async def run_batch_async(
                                     ssim_garment=qa_report.metrics.ssim_garment,
                                     color_histogram_delta=qa_report.metrics.color_histogram_delta,
                                     consent_verified=manifest.consent_verified,
+                                    segmentation_model=(
+                                        segmentation_model if segmentation_mask_path is not None else None
+                                    ),
+                                    segmentation_mask_path=(
+                                        str(segmentation_mask_path) if segmentation_mask_path is not None else None
+                                    ),
                                     attempts=attempts_used,
                                     duration_seconds=round(time.perf_counter() - job_started, 3),
                                     qa_report_path=str(qa_path),
@@ -496,6 +536,23 @@ def run(
             ),
         ),
     ] = None,
+    segmentation_mask_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--segmentation-mask-dir",
+            help=(
+                "Optional folder with one validated <sku_id>.png garment mask per SKU. "
+                "Used by visual QA instead of the heuristic mask."
+            ),
+        ),
+    ] = None,
+    segmentation_model: Annotated[
+        str,
+        typer.Option(
+            "--segmentation-model",
+            help="Model/source label recorded in provenance when an external mask directory is supplied.",
+        ),
+    ] = "external_comfyui_mask",
     ssim_pass_min: Annotated[
         float,
         typer.Option("--ssim-pass-min", help="Minimum masked garment SSIM for PASS."),
@@ -536,6 +593,7 @@ def run(
             selected_workflows=workflow,
             require_consent=require_consent,
             consent_registry_path=consent_registry_path,
+            segmentation_mask_dir=segmentation_mask_dir,
         )
         console.print(
             f"[green]Dry-run OK:[/green] {len(items)} SKU(s), "
@@ -563,6 +621,8 @@ def run(
             max_retries=max_retries,
             require_consent=require_consent,
             consent_registry_path=consent_registry_path,
+            segmentation_mask_dir=segmentation_mask_dir,
+            segmentation_model=segmentation_model,
             thresholds=thresholds,
             show_progress=True,
         )
@@ -570,6 +630,120 @@ def run(
     _render_summary_table(summary)
     if summary.failed_jobs > 0:
         raise typer.Exit(code=1)
+
+
+@app.command("benchmark-segmentation")
+def benchmark_segmentation(
+    images_dir: Annotated[
+        Path,
+        typer.Option("--images-dir", help="Directory of product images to benchmark."),
+    ],
+    ground_truth_dir: Annotated[
+        Path,
+        typer.Option("--ground-truth-dir", help="Directory of manually annotated mask PNGs."),
+    ],
+    workflow_dir: Annotated[
+        Path,
+        typer.Option("--workflow-dir", help="Directory containing the three segmentation API workflows."),
+    ] = Path("workflows/segmentation"),
+    output_dir: Annotated[
+        Path,
+        typer.Option("--output-dir", help="Directory for masks and benchmark reports."),
+    ] = Path("outputs/segmentation-benchmark"),
+    comfy_url: Annotated[
+        str,
+        typer.Option("--comfy-url", help="Live ComfyUI server URL; mock mode is not supported."),
+    ] = "http://127.0.0.1:8188",
+    timeout_seconds: Annotated[
+        float,
+        typer.Option("--timeout-seconds", min=1.0, help="Per-workflow execution timeout."),
+    ] = 600.0,
+    boundary_tolerance_px: Annotated[
+        int,
+        typer.Option("--boundary-tolerance-px", min=0, help="Boundary F1 matching tolerance in pixels."),
+    ] = 2,
+    model: Annotated[
+        list[str] | None,
+        typer.Option("--model", help="Model id to run; repeat to select multiple. Defaults to all three."),
+    ] = None,
+) -> None:
+    """Run a live, labelled comparison of ComfyUI garment-segmentation models."""
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    selected = model or list(MODEL_CONFIGS)
+    unknown = sorted(set(selected) - set(MODEL_CONFIGS))
+    if unknown:
+        raise typer.BadParameter(f"Unknown model id(s): {', '.join(unknown)}")
+    report = asyncio.run(
+        run_live_segmentation_benchmark(
+            images_dir=images_dir,
+            ground_truth_dir=ground_truth_dir,
+            workflow_dir=workflow_dir,
+            output_dir=output_dir,
+            comfy_url=comfy_url,
+            timeout_seconds=timeout_seconds,
+            boundary_tolerance_px=boundary_tolerance_px,
+            model_ids=selected,
+        )
+    )
+    markdown_path = write_benchmark_markdown(
+        report, output_dir / "segmentation-benchmark.md"
+    )
+    console.print(f"Benchmark JSON: {output_dir / 'segmentation-benchmark.json'}")
+    console.print(f"Benchmark CSV: {output_dir / 'segmentation-benchmark.csv'}")
+    console.print(f"Summary: {markdown_path}")
+    if not report["benchmark"]["comparison_balanced"]:
+        console.print("[red]Comparison incomplete: no overall model ranking was produced.[/red]")
+        raise typer.Exit(code=1)
+    for result in sorted(report["models"], key=lambda item: item.get("rank", 999)):
+        console.print(
+            f"{result.get('rank')}. {result['display_name']}: "
+            f"IoU={result['mean_iou']:.4f}, Dice={result['mean_dice']:.4f}, "
+            f"p50={result['median_inference_seconds']}s"
+        )
+
+
+@app.command("refine-mask")
+def refine_mask(
+    input_path: Annotated[
+        Path,
+        typer.Option("--input", help="Input grayscale or RGB mask image."),
+    ],
+    output_path: Annotated[
+        Path,
+        typer.Option("--output", help="Output 8-bit PNG mask path."),
+    ],
+    min_component_area: Annotated[
+        int,
+        typer.Option("--min-component-area", min=0, help="Remove foreground components smaller than this many pixels."),
+    ] = 64,
+    max_hole_area: Annotated[
+        int,
+        typer.Option("--max-hole-area", min=0, help="Fill enclosed background holes no larger than this many pixels."),
+    ] = 64,
+    open_kernel_size: Annotated[
+        int,
+        typer.Option("--open-kernel-size", min=0, help="Odd morphology opening kernel size; 0 disables."),
+    ] = 0,
+    close_kernel_size: Annotated[
+        int,
+        typer.Option("--close-kernel-size", min=0, help="Odd morphology closing kernel size; 0 disables."),
+    ] = 3,
+    feather_radius: Annotated[
+        float,
+        typer.Option("--feather-radius", min=0.0, help="Gaussian feather radius in pixels; 0 keeps a hard edge."),
+    ] = 0.0,
+) -> None:
+    """Clean a segmentation mask by removing speckles and filling small holes."""
+    path = refine_mask_file(
+        input_path,
+        output_path,
+        min_component_area=min_component_area,
+        max_hole_area=max_hole_area,
+        open_kernel_size=open_kernel_size,
+        close_kernel_size=close_kernel_size,
+        feather_radius=feather_radius,
+    )
+    console.print(f"Refined mask saved to: {path}")
 
 
 def main() -> None:
