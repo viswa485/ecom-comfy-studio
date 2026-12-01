@@ -225,6 +225,11 @@ async def test_wait_for_completion_handles_progress_and_execution_error(
         lambda *args, **kwargs: FakeWS(ok_msgs),
     )
     client = ComfyClient(mock=False)
+
+    async def no_history(_prompt_id: str) -> bool:
+        return False
+
+    monkeypatch.setattr(client, "_history_completed", no_history)
     await client.wait_for_completion("p1", on_progress=lambda v, m: progress_events.append((v, m)))
     assert progress_events == [(5, 10)]
 
