@@ -26,13 +26,13 @@ A generative-media workflow is more than a prompt sent to an image model. A depe
 
 | Layer | What it demonstrates |
 | --- | --- |
-| Python orchestration | Async ComfyUI REST/WebSocket client, bounded concurrency, retries, job isolation and a Typer CLI |
+| Python orchestration | Async ComfyUI REST/WebSocket client, per-execution identities, unique uploads, bounded workers, history recovery and a Typer CLI |
 | Workflow engineering | Three ComfyUI API-format graphs for campaign relocation, avatar lookbook and product-page motion |
 | Custom ComfyUI nodes | Five V1 nodes for brand prompts, SKU validation, consent, release decisions and camera motion |
 | Visual QA | Resolution, aspect ratio, masked SSIM proxy, color-histogram delta, sharpness and mask coverage; optional externally benchmarked garment masks |
 | Governance | Fail-closed registry verification scoped by consent ID, SKU, purpose, status and validity window |
 | Segmentation | Live comparison of BiRefNet, Clothes Segment and Fashion Segment with IoU, Dice, precision, recall, boundary F1, latency and sampled VRAM |
-| Traceability | SHA-256 hashes for source image, output, workflow, consent-registry snapshot and optional segmentation mask |
+| Traceability | SHA-256 hashes plus the exact patched workflow snapshot and reported ComfyUI version |
 | Release discipline | QA PASS is not publish approval; a separate human approval signal is required |
 
 ## How the pipeline fits together
@@ -174,7 +174,7 @@ The screenshot is generated from the actual batch summary produced by that CI ru
 ## Engineering boundaries
 
 - Pixel SSIM and HSV histogram distance are comparison proxies, not semantic proof of garment identity.
-- QA thresholds are starting values and must be calibrated on a labelled fashion-product benchmark.
+- Automated pixel QA is restricted to campaign relocation with a supplied validated garment mask; heuristic masks, avatar images and motion/video require human review until dedicated validators and labelled test sets exist.
 - The demo consent registry contains synthetic records only.
 - A SHA-256 digest identifies exact bytes; it does not establish that an underlying consent record is legally sufficient.
 - A graph-level Boolean approval input is not a secure production approval mechanism.

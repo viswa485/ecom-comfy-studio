@@ -50,7 +50,10 @@ def test_batch_runner_cli_mock_end_to_end(repo_root: Path, tmp_path: Path) -> No
     assert summary["mock_mode"] is True
     assert summary["duration_seconds"] >= 0
     assert summary["jobs_per_minute"] >= 0
-    assert summary["counts_by_decision"]["PASS"] == 9
+    # The offline demo intentionally supplies no labelled garment masks. The
+    # conservative QA policy therefore keeps every asset in human review.
+    assert summary["counts_by_decision"]["PASS"] == 0
+    assert summary["counts_by_decision"]["HUMAN_REVIEW"] == 9
 
     for entry in summary["assets"]:
         assert Path(entry["asset_path"]).exists()
@@ -232,6 +235,76 @@ async def test_batch_uses_supplied_masks_and_records_mask_provenance(
     assert provenance_payload["segmentation_model"] == "fashion_segment"
     assert provenance_payload["segmentation_mask_path"] == str(mask_dir / "SKU-MASK-01.png")
     assert len(provenance_payload["segmentation_mask_sha256"]) == 64
+
+
+@pytest.mark.asyncio
+async def test_batch_preflight_validates_per_sku_workflow_inputs(
+    repo_root: Path,
+    sample_studio_image: Path,
+    tmp_path: Path,
+) -> None:
+    from ecom_comfy.batch_runner import validate_batch_inputs
+
+    csv_path = tmp_path / "avatar-catalog.csv"
+    csv_lines = [
+        "sku_id,product_category,studio_image_path,campaign_brief,model_consent_id",
+        f"SKU-AVATAR,dresses,{sample_studio_image},lookbook,CONSENT-1",
+    ]
+    csv_path.write_text(chr(10).join(csv_lines) + chr(10), encoding="utf-8")
+    inputs_root = tmp_path / "workflow-inputs"
+    avatar_dir = inputs_root / "SKU-AVATAR" / "02_digital_avatar_lookbook"
+    avatar_dir.mkdir(parents=True)
+    (avatar_dir / "consented_avatar_base.png").write_bytes(sample_studio_image.read_bytes())
+    (avatar_dir / "avatar_tryon_mask.png").write_bytes(sample_studio_image.read_bytes())
+
+    items, workflows = validate_batch_inputs(
+        csv_path=csv_path,
+        workflows_dir=repo_root / "workflows",
+        selected_workflows=["02_digital_avatar_lookbook"],
+        workflow_inputs_dir=inputs_root,
+    )
+    assert len(items) == 1
+    assert [workflow.stem for workflow in workflows] == ["02_digital_avatar_lookbook"]
+
+    from ecom_comfy.batch_runner import run_batch_async
+
+    summary = await run_batch_async(
+        csv_path=csv_path,
+        workflows_dir=repo_root / "workflows",
+        output_dir=tmp_path / "avatar-batch-output",
+        selected_workflows=["02_digital_avatar_lookbook"],
+        mock=True,
+        workflow_inputs_dir=inputs_root,
+    )
+    assert summary.total_assets == 1
+    provenance = json.loads(
+        Path(summary.assets[0].provenance_path).read_text(encoding="utf-8")
+    )
+    assert (
+        provenance["patched_workflow_snapshot"]["3"]["inputs"]["image"]
+        == "consented_avatar_base.png"
+    )
+    assert (
+        provenance["patched_workflow_snapshot"]["5"]["inputs"]["image"]
+        == "avatar_tryon_mask.png"
+    )
+    assert set(provenance["auxiliary_inputs"]) == {
+        "consented_avatar_base.png",
+        "avatar_tryon_mask.png",
+    }
+    for auxiliary in provenance["auxiliary_inputs"].values():
+        assert len(auxiliary["sha256"]) == 64
+        assert auxiliary["source_path"]
+        assert auxiliary["comfyui_filename"]
+
+    (avatar_dir / "avatar_tryon_mask.png").unlink()
+    with pytest.raises(ValueError, match="Invalid workflow auxiliary inputs"):
+        validate_batch_inputs(
+            csv_path=csv_path,
+            workflows_dir=repo_root / "workflows",
+            selected_workflows=["02_digital_avatar_lookbook"],
+            workflow_inputs_dir=inputs_root,
+        )
 
 
 def test_batch_preflight_rejects_empty_supplied_masks(

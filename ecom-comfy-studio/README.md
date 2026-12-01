@@ -39,10 +39,9 @@ See [the architecture notes](docs/architecture.md) for failure behavior and trus
 
 ### Python client and batch orchestration
 
-- Async ComfyUI REST and WebSocket execution client with progress handling and timeouts. Safe/idempotent HTTP operations are retried; generation submission is not automatically retried, to avoid duplicate jobs after an ambiguous network failure.
-- Retry handling for safe/idempotent transient HTTP operations; generation submission is not automatically retried after ambiguous failures, to avoid duplicate prompt jobs.
+- Async ComfyUI REST and WebSocket execution client with per-execution client IDs, unique uploaded input names, history-based completion recovery, progress handling and timeouts. The batch runner checks all required graph node classes against the live server's `/object_info` endpoint before queuing any job. Safe/idempotent HTTP operations are retried; generation submission is not automatically retried, to avoid duplicate jobs after an ambiguous network failure.
 - Parameterized workflow templates, repeatable seeds and filename prefixes.
-- Bounded SKU × workflow concurrency, per-job error isolation and configurable QA retries.
+- Fixed-size SKU × workflow worker pool, per-job error isolation and configurable QA retries.
 - Deterministic `--mock` mode for offline execution without ComfyUI or a GPU.
 - Per-job and aggregate duration/throughput fields in the batch summary.
 
@@ -78,11 +77,11 @@ The QA report includes:
 - Laplacian-variance sharpness ratio.
 - Garment-mask coverage as a basic segmentation reliability indicator.
 
-Verdicts are `PASS`, `RETRY` or `HUMAN_REVIEW`. The classifier can escalate weak mask/sharpness evidence to human review. These are heuristic image-comparison metrics, not a trained garment-identity model.
+Verdicts are `PASS`, `RETRY` or `HUMAN_REVIEW`. Only campaign relocation with a supplied, validated garment mask is eligible for an automated pixel-metric verdict. A heuristic fallback mask can never authorize PASS, and avatar/motion workflows stay in HUMAN_REVIEW until workflow-specific semantic/temporal validators are implemented. The motion QA path currently samples one representative frame. These are heuristic image-comparison metrics, not a trained garment-identity model.
 
 ### Fashion segmentation benchmark
 
-Three workflow adapters integrate the upstream ComfyUI-RMBG classes `BiRefNetRMBG`, `ClothesSegment` and `FashionSegmentClothing`. Run `ecom-comfy benchmark-segmentation --help` for options. The benchmark uses manually annotated masks and reports IoU, Dice, precision, recall, boundary F1, inference latency and sampled VRAM. It deliberately does not support mock scoring.
+Three workflow adapters integrate the upstream ComfyUI-RMBG classes `BiRefNetRMBG`, `ClothesSegment` and `FashionSegmentClothing`. Run `ecom-comfy benchmark-segmentation --help` for options. The benchmark uses manually annotated masks and reports IoU, Dice, precision, recall, boundary F1, end-to-end runtime and sampled VRAM. It deliberately does not support mock scoring.
 
 The `ecom-comfy refine-mask` command removes small foreground islands, fills small enclosed holes and optionally applies morphology/edge feathering. To use a labelled output mask during a normal batch run, pass `--segmentation-mask-dir` and `--segmentation-model` to `ecom-comfy run`. The mask directory must contain a non-empty PNG named `<sku_id>.png` for each SKU. QA and provenance reports retain mask source, model label and SHA-256 hash.
 
@@ -92,11 +91,29 @@ Read [the benchmark guide](docs/segmentation-benchmark.md) before running compar
 
 When `--require-consent` is enabled, the runner fails before generation unless each SKU/workflow pair has a valid registry record scoped by consent ID, SKU, purpose, status and timezone-aware validity window.
 
-Each asset gets a QA JSON report and provenance JSON manifest, including SHA-256 hashes for the source, output, workflow and supplied registry snapshot. The included `data/consent_registry.demo.json` is synthetic fixture data only; it is not legal evidence.
+Each asset gets a QA JSON report and provenance JSON manifest, including SHA-256 hashes for the source, output, workflow and supplied registry snapshot, plus the exact patched workflow snapshot, the ComfyUI version reported by the server, and each supplied auxiliary workflow input's source path, ComfyUI filename and SHA-256 digest. The included `data/consent_registry.demo.json` is synthetic fixture data only; it is not legal evidence.
 
 ### Human release gate
 
-Automated QA PASS does not make an asset publishable. The graph-level release node requires QA PASS, verified consent and a human approval input. A persistent authenticated review queue and publication/CDN integration are outside this repository.
+Automated QA PASS does not make an asset publishable. The graph-level release node requires QA PASS, verified consent and a human approval input. The CLI also supports a signed review record bound to the exact output bytes and provenance evidence:
+
+```bash
+# Configure this JSON map through a secret manager; each reviewer id must have a unique
+# random secret of at least 32 bytes. Never commit the value to the repository.
+export ECOM_REVIEWER_KEYS_JSON='{"creative-lead":"<unique-random-secret-at-least-32-bytes>"}'
+
+ecom-comfy review-asset \
+  --manifest outputs/SKU-0001/01_campaign_relocation/asset.provenance.json \
+  --reviewer-id creative-lead \
+  --decision approve \
+  --reason "Reviewed garment fidelity, composition and campaign brief"
+
+ecom-comfy verify-approval \
+  --manifest outputs/SKU-0001/01_campaign_relocation/asset.provenance.json \
+  --reviewer-id creative-lead
+```
+
+Approval requires a PASS QA verdict and verified consent. Verification fails if the output file or signed provenance evidence changes. Reviewer IDs are mapped to unique HMAC secrets; the CLI does not authenticate a person, manage credentials, provide SSO/MFA, or replace a managed identity provider. Secrets must be provisioned and rotated outside this repository. A hosted review queue and publication/CDN integration remain deployment work.
 
 ## Setup
 
@@ -137,8 +154,9 @@ ruff check src tests
 1. Install ComfyUI and the compatible third-party packs listed in [workflow-dependencies.md](docs/workflow-dependencies.md).
 2. Copy `custom_nodes/ecom_studio_nodes` into `ComfyUI/custom_nodes/`.
 3. Install model files and prepare the separate avatar/mask images listed in the dependency guide.
-4. Restart ComfyUI and open each graph in the UI. Resolve any node-name/version mismatch and validate it manually.
-5. Run the CLI with `--comfy-url http://127.0.0.1:8188` and an organization-managed consent registry.
+4. For per-SKU auxiliary images such as avatar pose plates and try-on masks, arrange files as `workflow-inputs/<SKU>/<workflow-stem>/<filename>` and pass `--workflow-inputs-dir workflow-inputs`. Preflight validates each referenced image and the client uploads it under an execution-unique filename.
+5. Restart ComfyUI and open each graph in the UI. Resolve any node-name/version mismatch and validate it manually.
+6. Run the CLI with `--comfy-url http://127.0.0.1:8188` and an organization-managed consent registry.
 
 Mock-mode tests do not validate model loading, extension compatibility, GPU memory, live WebSocket behavior against every ComfyUI version or visual quality.
 
@@ -156,9 +174,10 @@ outputs/
 
 ## Limitations and next work
 
-- Calibrate QA thresholds on a labelled garment-fidelity benchmark.
-- Add semantic garment-region and attribute evaluation.
-- Add temporal consistency metrics for motion/video.
+- Build and hold out a labelled garment-fidelity benchmark before enabling wider automatic QA.
+- Add semantic garment-region and attribute evaluation for avatar composition.
+- Add temporal consistency metrics for motion/video; until then those workflows stay in HUMAN_REVIEW.
+- Add a deployment lockfile containing immutable ComfyUI/node-pack revisions and model-weight hashes.
 - Move release approval into an authenticated review service with immutable audit events.
 - Measure GPU utilization, queue latency, workflow runtimes and retry rates on pinned hardware.
 - Pin ComfyUI and third-party node packs by immutable commit before deployment.

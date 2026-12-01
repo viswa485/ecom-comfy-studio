@@ -31,13 +31,20 @@ def test_qa_gate_pass_on_faithful_output(
     gen_path = tmp_path / "faithful_gen.png"
     Image.fromarray(out.astype(np.uint8), mode="RGB").save(gen_path, format="PNG")
 
+    mask = np.zeros((h, w), dtype=np.uint8)
+    mask[int(h * 0.15):int(h * 0.85), int(w * 0.15):int(w * 0.85)] = 255
+    mask_path = tmp_path / "validated-garment-mask.png"
+    Image.fromarray(mask, mode="L").save(mask_path)
+
     report = evaluate_asset(
         sku_id="SKU-TEST-01",
         workflow_name="01_campaign_relocation",
         reference_image_path=sample_studio_image,
         generated_asset_path=gen_path,
+        mask_path=mask_path,
     )
     assert report.decision == QADecision.PASS
+    assert report.garment_mask_source == "provided_segmentation"
     assert report.metrics.ssim_garment >= 0.85
     assert report.metrics.color_histogram_delta <= 0.15
     assert report.metrics.resolution_ok is True
@@ -46,6 +53,21 @@ def test_qa_gate_pass_on_faithful_output(
     report_path = write_qa_report(report, tmp_path / "qa.json")
     loaded = json.loads(report_path.read_text(encoding="utf-8"))
     assert loaded["decision"] == "PASS"
+
+
+def test_qa_fallback_heuristic_mask_cannot_authorize_pass(
+    sample_studio_image: Path,
+    tmp_path: Path,
+) -> None:
+    report = evaluate_asset(
+        sku_id="SKU-HEURISTIC-01",
+        workflow_name="01_campaign_relocation",
+        reference_image_path=sample_studio_image,
+        generated_asset_path=sample_studio_image,
+    )
+    assert report.garment_mask_source == "heuristic_fallback"
+    assert report.decision == QADecision.HUMAN_REVIEW
+    assert any("heuristic-mask metrics are diagnostic only" in reason for reason in report.reasons)
 
 
 def test_qa_gate_escalates_low_resolution_with_severe_sharpness_loss(

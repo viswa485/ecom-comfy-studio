@@ -7,12 +7,22 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from ecom_comfy.comfy_client import ComfyClient
-from ecom_comfy.models import CatalogItem, LightingPresetName
+from ecom_comfy.models import (
+    CatalogItem,
+    LightingPresetName,
+    QADecision,
+    QAMetrics,
+    QAReport,
+    WorkflowExecutionResult,
+)
 from ecom_comfy.provenance import (
     build_provenance_manifest,
     is_consent_verified,
+    record_human_review,
+    verify_human_approval,
     write_provenance_manifest,
 )
 from ecom_comfy.qa_gate import evaluate_asset
@@ -90,6 +100,9 @@ async def test_provenance_manifest_fields_and_consent_validation(
     assert payload["sku_id"] == "SKU-AVATAR-01"
     assert payload["workflow_hash"] == exec_res.workflow_hash
     assert len(payload["workflow_hash"]) == 64
+    assert payload["patched_workflow_hash"] == exec_res.patched_workflow_hash
+    assert payload["patched_workflow_snapshot"] == exec_res.patched_workflow
+    assert payload["comfyui_version"] == "not-recorded"
     assert payload["model_consent_id"] == "CONSENT-2026-888"
     assert payload["consent_verified"] is True
     assert payload["consent_status"] == "granted"
@@ -109,6 +122,136 @@ async def test_provenance_manifest_fields_and_consent_validation(
     assert payload["segmentation_model"] == "fashion_segment"
     assert payload["segmentation_mask_path"] == str(segmentation_mask)
     assert len(payload["segmentation_mask_sha256"]) == 64
+
+
+def test_signed_human_approval_is_bound_to_manifest_and_output_hash(
+    workflows_dir: Path,
+    sample_studio_image: Path,
+    tmp_path: Path,
+) -> None:
+    asset_path = tmp_path / "campaign-output.png"
+    asset_path.write_bytes(sample_studio_image.read_bytes())
+    with Image.open(sample_studio_image) as source:
+        width, height = source.size
+
+    item = CatalogItem(
+        sku_id="SKU-APPROVAL-01",
+        product_category="outerwear",
+        studio_image_path=sample_studio_image,
+        campaign_brief="controlled campaign",
+        model_consent_id="CONSENT-APPROVAL-01",
+    )
+    workflow_path = workflows_dir / "01_campaign_relocation.json"
+    execution = WorkflowExecutionResult(
+        prompt_id="mock-approval-test",
+        workflow_name=workflow_path.stem,
+        workflow_hash="a" * 64,
+        patched_workflow_hash="b" * 64,
+        seed=42,
+        lighting_preset=LightingPresetName.STUDIO_SOFTBOX,
+        output_files=[asset_path],
+        mock_mode=True,
+        patched_workflow={"1": {"class_type": "LoadImage", "inputs": {}}},
+    )
+    qa_report = QAReport(
+        sku_id=item.sku_id,
+        workflow_name=workflow_path.stem,
+        reference_image_path=str(sample_studio_image),
+        generated_asset_path=str(asset_path),
+        garment_mask_source="provided_segmentation",
+        decision=QADecision.PASS,
+        metrics=QAMetrics(
+            ssim_garment=1.0,
+            color_histogram_delta=0.0,
+            garment_mask_coverage=1.0,
+            output_width=width,
+            output_height=height,
+            reference_width=width,
+            reference_height=height,
+            aspect_ratio_delta=0.0,
+            sharpness_ratio=1.0,
+            resolution_ok=True,
+            aspect_ratio_ok=True,
+        ),
+        thresholds={},
+    )
+    registry = tmp_path / "approval-consent.json"
+    registry.write_text(
+        json.dumps({
+            "schema_version": "1.0",
+            "records": [{
+                "consent_id": "CONSENT-APPROVAL-01",
+                "subject_ref": "synthetic-approval-subject",
+                "status": "granted",
+                "purposes": ["campaign_image"],
+                "sku_ids": [item.sku_id],
+                "granted_at": "2026-01-01T00:00:00Z",
+                "expires_at": "2027-01-01T00:00:00Z",
+                "evidence_ref": "TEST-FIXTURE-ONLY",
+                "source": "unit_test",
+            }],
+        }),
+        encoding="utf-8",
+    )
+    manifest = build_provenance_manifest(
+        catalog_item=item,
+        workflow_path=workflow_path,
+        execution_result=execution,
+        output_asset_path=asset_path,
+        qa_report=qa_report,
+        consent_registry_path=registry,
+        consent_purpose="campaign_image",
+        timestamp=datetime(2026, 12, 1, 10, 30, tzinfo=UTC),
+    )
+    manifest_path = write_provenance_manifest(
+        manifest,
+        tmp_path / "campaign-output.provenance.json",
+    )
+    reviewer_key = b"reviewer-secret-key-material-32-bytes!!"
+    signed = record_human_review(
+        manifest_path,
+        reviewer_id="creative-lead",
+        decision="approve",
+        reason="Garment, composition and campaign brief reviewed",
+        signing_key=reviewer_key,
+        reviewed_at=datetime(2026, 12, 1, 11, 0, tzinfo=UTC),
+    )
+    assert signed.human_approved is True
+    assert signed.release_eligible is True
+    assert signed.release_status == "APPROVED"
+    assert verify_human_approval(
+        manifest_path,
+        signing_key=reviewer_key,
+        reviewer_id="creative-lead",
+    ) is True
+
+    original_manifest = manifest_path.read_text(encoding="utf-8")
+    payload = json.loads(original_manifest)
+    payload["consent_verified"] = False
+    manifest_path.write_text(json.dumps(payload), encoding="utf-8")
+    assert verify_human_approval(
+        manifest_path,
+        signing_key=reviewer_key,
+        reviewer_id="creative-lead",
+    ) is False
+
+    manifest_path.write_text(original_manifest, encoding="utf-8")
+    payload = json.loads(original_manifest)
+    payload["approval_history"][0]["reason"] = "tampered audit event"
+    manifest_path.write_text(json.dumps(payload), encoding="utf-8")
+    assert verify_human_approval(
+        manifest_path,
+        signing_key=reviewer_key,
+        reviewer_id="creative-lead",
+    ) is False
+
+    manifest_path.write_text(original_manifest, encoding="utf-8")
+    asset_path.write_bytes(b"changed output bytes")
+    assert verify_human_approval(
+        manifest_path,
+        signing_key=reviewer_key,
+        reviewer_id="creative-lead",
+    ) is False
 
 
 def test_consent_id_requires_a_registry_match(tmp_path: Path) -> None:

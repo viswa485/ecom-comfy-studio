@@ -41,19 +41,27 @@ Other graph classes are expected to come from ComfyUI core. Verify the exact nod
 | `ip-adapter-plus_sdxl_vit-h.safetensors` | Avatar lookbook | SDXL IP-Adapter Plus |
 | `4x-UltraSharp.pth` | Campaign and avatar | Upscale model |
 | `1038lab/BiRefNet` (`BiRefNet-general`) | Campaign relocation + benchmark | BiRefNet model repository used by the upstream `BiRefNetRMBG` adapter |
-| `1038lab/segformer_clothes` | Segmentation benchmark | SegFormer clothing parser loaded by `ClothesSegment` |\n| `1038lab/segformer_fashion` | Segmentation benchmark | SegFormer fashion parser loaded by `FashionSegmentClothing` |
+| `1038lab/segformer_clothes` | Segmentation benchmark | SegFormer clothing parser loaded by `ClothesSegment` |
+| `1038lab/segformer_fashion` | Segmentation benchmark | SegFormer fashion parser loaded by `FashionSegmentClothing` |
 
 These weights are not bundled. Place each file in the folder expected by its node pack, verify its source/license and record its SHA-256 hash in the deployment model manifest.
 
 ## Additional lookbook inputs
 
-The avatar graph expects these files to be uploaded separately to the ComfyUI input directory:
+The avatar graph expects these two files to be available in the ComfyUI input directory:
 
 - `consented_avatar_base.png` — an approved avatar pose plate with documented permission scope.
-- `garment_alpha_mask.png` — prepared foreground mask for the source garment.
 - `avatar_tryon_mask.png` — prepared target-region mask for the avatar inpaint area.
 
-These files are not included. Preview mask polarity in the ComfyUI UI before generation; invert masks if the selected inpaint region is reversed. The synthetic consent fixture in this repository is not permission to use any real person's likeness.
+These files are not included. To upload them automatically per catalog SKU, arrange them under:
+```text
+workflow-inputs/
+└── SKU-0001/
+    └── 02_digital_avatar_lookbook/
+        ├── consented_avatar_base.png
+        └── avatar_tryon_mask.png
+```
+Then pass `--workflow-inputs-dir workflow-inputs` to `ecom-comfy run` (or use the same argument with `--dry-run`). Preflight checks each required auxiliary image and the client uploads it using an execution-unique remote name. Without this option, the files must already exist in ComfyUI's input directory. Preview mask polarity in the ComfyUI UI before generation; invert masks if the selected inpaint region is reversed. The synthetic consent fixture in this repository is not permission to use any real person's likeness.
 
 ## What differs in mock mode
 
@@ -69,7 +77,7 @@ The new benchmark workflows are deliberately isolated in `workflows/segmentation
 1. Start ComfyUI and inspect custom-node import logs.
 2. Confirm `EcomBrandPrompt` and `EcomCameraMotion` appear in the **Ecom Studio** category.
 3. Validate `01_campaign_relocation.json` and the BiRefNet class/model.
-4. Validate `02_digital_avatar_lookbook.json` with all three additional input images.
+4. Validate `02_digital_avatar_lookbook.json` using `--workflow-inputs-dir` or with both auxiliary avatar files preloaded in ComfyUI's input directory.
 5. Validate `03_motion_from_stills.json`, including frame count and MP4 export.
 6. Run one SKU per workflow before increasing concurrency.
-7. Record ComfyUI version, node-pack commit SHAs, model hashes, settings and QA output.
+7. Record ComfyUI version, node-pack commit SHAs, model hashes, settings and QA output. The provenance manifest records the ComfyUI version and exact patched workflow graph, but upstream node/model revisions still require a deployment lockfile.

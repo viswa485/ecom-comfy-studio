@@ -6,6 +6,7 @@ import asyncio
 import csv
 import json
 import logging
+import os
 import time
 from pathlib import Path
 from typing import Annotated
@@ -20,7 +21,12 @@ from rich.table import Table
 from ecom_comfy.comfy_client import ComfyClient, load_workflow
 from ecom_comfy.consent import verify_consent, workflow_consent_purpose
 from ecom_comfy.models import CatalogItem, LightingPresetName, QADecision
-from ecom_comfy.provenance import build_provenance_manifest, write_provenance_manifest
+from ecom_comfy.provenance import (
+    build_provenance_manifest,
+    record_human_review,
+    verify_human_approval,
+    write_provenance_manifest,
+)
 from ecom_comfy.qa_gate import QAThresholds, evaluate_asset, write_qa_report
 from ecom_comfy.segmentation import (
     MODEL_CONFIGS,
@@ -174,6 +180,18 @@ def discover_workflows(
     return matched
 
 
+def _workflow_auxiliary_input_names(workflow_path: Path) -> set[str]:
+    """Return static LoadImage filenames other than the main catalog image."""
+    workflow = load_workflow(workflow_path)
+    return {
+        str(node.get("inputs", {}).get("image"))
+        for node in workflow.values()
+        if node.get("class_type") == "LoadImage"
+        and isinstance(node.get("inputs", {}).get("image"), str)
+        and node.get("_meta", {}).get("ecom_param") != "input_image"
+    }
+
+
 def validate_batch_inputs(
     *,
     csv_path: Path,
@@ -182,6 +200,7 @@ def validate_batch_inputs(
     require_consent: bool = False,
     consent_registry_path: Path | None = None,
     segmentation_mask_dir: Path | None = None,
+    workflow_inputs_dir: Path | None = None,
 ) -> tuple[list[CatalogItem], list[Path]]:
     """Validate CSV rows, studio image paths, workflow JSONs, and consent policy."""
     catalog_items = load_catalog_csv(csv_path)
@@ -249,6 +268,40 @@ def validate_batch_inputs(
     for wf_path in workflow_paths:
         load_workflow(wf_path)
 
+    if workflow_inputs_dir is not None:
+        if not workflow_inputs_dir.is_dir():
+            raise FileNotFoundError(
+                f"Workflow auxiliary-input directory not found: {workflow_inputs_dir}"
+            )
+        missing_auxiliary: list[str] = []
+        invalid_auxiliary: list[str] = []
+        for item in catalog_items:
+            for wf_path in workflow_paths:
+                for filename in _workflow_auxiliary_input_names(wf_path):
+                    if Path(filename).name != filename or filename in {"", ".", ".."}:
+                        invalid_auxiliary.append(
+                            f"{item.sku_id}/{wf_path.stem}: unsafe filename {filename!r}"
+                        )
+                        continue
+                    auxiliary_path = (
+                        workflow_inputs_dir / item.sku_id / wf_path.stem / filename
+                    )
+                    if not auxiliary_path.is_file():
+                        missing_auxiliary.append(str(auxiliary_path))
+                        continue
+                    try:
+                        with Image.open(auxiliary_path) as auxiliary_image:
+                            auxiliary_image.verify()
+                    except (OSError, ValueError) as exc:
+                        invalid_auxiliary.append(f"{auxiliary_path}: {exc}")
+        if missing_auxiliary or invalid_auxiliary:
+            details = []
+            if missing_auxiliary:
+                details.append("missing: " + ", ".join(missing_auxiliary))
+            if invalid_auxiliary:
+                details.append("invalid: " + "; ".join(invalid_auxiliary))
+            raise ValueError("Invalid workflow auxiliary inputs: " + " | ".join(details))
+
     if require_consent:
         if consent_registry_path is None:
             raise ValueError(
@@ -291,6 +344,7 @@ async def run_batch_async(
     consent_registry_path: Path | None = None,
     segmentation_mask_dir: Path | None = None,
     segmentation_model: str = "external_comfyui_mask",
+    workflow_inputs_dir: Path | None = None,
     thresholds: QAThresholds | None = None,
     show_progress: bool = False,
 ) -> BatchRunSummary:
@@ -302,6 +356,7 @@ async def run_batch_async(
         require_consent=require_consent,
         consent_registry_path=consent_registry_path,
         segmentation_mask_dir=segmentation_mask_dir,
+        workflow_inputs_dir=workflow_inputs_dir,
     )
     qa_cfg = thresholds or QAThresholds()
     batch_started = time.perf_counter()
@@ -313,8 +368,14 @@ async def run_batch_async(
     total_jobs = len(catalog_items) * len(workflow_paths)
 
     async with ComfyClient(base_url=comfy_url, mock=mock) as client:
-        if not mock:
-            await client.health_check()
+        runtime_stats = await client.health_check()
+        runtime_system = runtime_stats.get("system") or {}
+        comfyui_version = str(runtime_system.get("comfyui_version") or "unknown")
+
+        # Fail before uploading or queuing any SKU if the target ComfyUI instance
+        # does not have every node class referenced by the selected graphs.
+        for workflow_path in workflow_paths:
+            await client.validate_workflow_nodes(load_workflow(workflow_path))
 
         with Progress(
             SpinnerColumn(),
@@ -360,6 +421,19 @@ async def run_batch_async(
                                 lighting_preset=lighting_preset,
                                 output_dir=job_dir,
                                 filename_prefix=f"{item.sku_id}_{wf_path.stem}",
+                                auxiliary_inputs=(
+                                    {
+                                        filename: (
+                                            workflow_inputs_dir
+                                            / item.sku_id
+                                            / wf_path.stem
+                                            / filename
+                                        )
+                                        for filename in _workflow_auxiliary_input_names(wf_path)
+                                    }
+                                    if workflow_inputs_dir is not None
+                                    else None
+                                ),
                             )
                             if not exec_res.output_files:
                                 raise RuntimeError(
@@ -410,6 +484,7 @@ async def run_batch_async(
                                 qa_report=qa_report,
                                 consent_registry_path=consent_registry_path,
                                 consent_purpose=workflow_consent_purpose(wf_path.stem),
+                                comfyui_version=comfyui_version,
                                 segmentation_mask_path=segmentation_mask_path,
                                 segmentation_model=(
                                     segmentation_model
@@ -462,15 +537,36 @@ async def run_batch_async(
                     finally:
                         progress.advance(progress_task)
 
-            tasks = [
-                _process_job(job_idx, item, wf_path)
+            # The producer streams jobs into a bounded queue. This caps both worker
+            # coroutines and queued job tuples, rather than only limiting active generation.
+            worker_count = min(max(1, concurrency), total_jobs)
+            job_queue: asyncio.Queue[tuple[int, CatalogItem, Path] | None] = asyncio.Queue(
+                maxsize=max(1, worker_count * 2)
+            )
+
+            async def _worker() -> None:
+                while True:
+                    job = await job_queue.get()
+                    try:
+                        if job is None:
+                            return
+                        chunk = await _process_job(*job)
+                        asset_summaries.extend(chunk)
+                    finally:
+                        job_queue.task_done()
+
+            async def _producer() -> None:
                 for job_idx, (item, wf_path) in enumerate(
                     (item, wf_path) for item in catalog_items for wf_path in workflow_paths
-                )
-            ]
-            nested = await asyncio.gather(*tasks)
-            for chunk in nested:
-                asset_summaries.extend(chunk)
+                ):
+                    await job_queue.put((job_idx, item, wf_path))
+                for _ in range(worker_count):
+                    await job_queue.put(None)
+
+            workers = [asyncio.create_task(_worker()) for _ in range(worker_count)]
+            await _producer()
+            await job_queue.join()
+            await asyncio.gather(*workers)
 
     counts = {d.value: 0 for d in QADecision}
     for entry in asset_summaries:
@@ -622,6 +718,16 @@ def run(
             ),
         ),
     ] = "external_comfyui_mask",
+    workflow_inputs_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--workflow-inputs-dir",
+            help=(
+                "Optional root directory containing per-SKU/per-workflow auxiliary images "
+                "used by static ComfyUI LoadImage nodes."
+            ),
+        ),
+    ] = None,
     ssim_pass_min: Annotated[
         float,
         typer.Option("--ssim-pass-min", help="Minimum masked garment SSIM for PASS."),
@@ -663,6 +769,7 @@ def run(
             require_consent=require_consent,
             consent_registry_path=consent_registry_path,
             segmentation_mask_dir=segmentation_mask_dir,
+            workflow_inputs_dir=workflow_inputs_dir,
         )
         console.print(
             f"[green]Dry-run OK:[/green] {len(items)} SKU(s), "
@@ -692,6 +799,7 @@ def run(
             consent_registry_path=consent_registry_path,
             segmentation_mask_dir=segmentation_mask_dir,
             segmentation_model=segmentation_model,
+            workflow_inputs_dir=workflow_inputs_dir,
             thresholds=thresholds,
             show_progress=True,
         )
@@ -699,6 +807,107 @@ def run(
     _render_summary_table(summary)
     if summary.failed_jobs > 0:
         raise typer.Exit(code=1)
+
+
+def _reviewer_signing_key(reviewer_id: str, keys_env: str) -> bytes:
+    """Load a per-reviewer HMAC key from a JSON environment-variable mapping."""
+    raw_mapping = os.environ.get(keys_env)
+    if not raw_mapping:
+        raise typer.BadParameter(
+            f"Environment variable {keys_env!r} is not set; configure a per-reviewer key map"
+        )
+    try:
+        key_mapping = json.loads(raw_mapping)
+    except json.JSONDecodeError as exc:
+        raise typer.BadParameter(f"{keys_env!r} must contain a valid JSON object") from exc
+    if not isinstance(key_mapping, dict):
+        raise typer.BadParameter(f"{keys_env!r} must contain a JSON object")
+    secret = key_mapping.get(reviewer_id)
+    if not isinstance(secret, str) or not secret:
+        raise typer.BadParameter(
+            f"No signing key is configured for reviewer id {reviewer_id!r}"
+        )
+    signing_key = secret.encode("utf-8")
+    if len(signing_key) < 32:
+        raise typer.BadParameter(
+            f"Signing key for reviewer {reviewer_id!r} must be at least 32 bytes"
+        )
+    return signing_key
+
+
+@app.command("review-asset")
+def review_asset(
+    manifest_path: Annotated[
+        Path,
+        typer.Option("--manifest", help="Path to the asset provenance JSON manifest."),
+    ],
+    reviewer_id: Annotated[
+        str,
+        typer.Option("--reviewer-id", help="Reviewer id mapped to a unique secret key."),
+    ],
+    decision: Annotated[
+        str,
+        typer.Option("--decision", help="Review decision: approve or reject."),
+    ],
+    reason: Annotated[
+        str,
+        typer.Option("--reason", help="Required review rationale recorded in the audit trail."),
+    ],
+    keys_env: Annotated[
+        str,
+        typer.Option(
+            "--keys-env",
+            help="Environment variable containing a JSON map of reviewer ids to unique secrets.",
+        ),
+    ] = "ECOM_REVIEWER_KEYS_JSON",
+) -> None:
+    """Record a signed approval/rejection bound to the exact output file hash."""
+    normalized_decision = decision.strip().lower()
+    if normalized_decision not in {"approve", "reject"}:
+        raise typer.BadParameter("--decision must be either 'approve' or 'reject'")
+    signing_key = _reviewer_signing_key(reviewer_id, keys_env)
+    manifest = record_human_review(
+        manifest_path,
+        reviewer_id=reviewer_id,
+        decision=normalized_decision,  # type: ignore[arg-type]
+        reason=reason,
+        signing_key=signing_key,
+    )
+    console.print(
+        f"Review recorded: [bold]{manifest.release_status}[/bold] "
+        f"for asset {manifest.asset_id}"
+    )
+
+
+@app.command("verify-approval")
+def verify_approval(
+    manifest_path: Annotated[
+        Path,
+        typer.Option("--manifest", help="Path to the asset provenance JSON manifest."),
+    ],
+    reviewer_id: Annotated[
+        str,
+        typer.Option("--reviewer-id", help="Reviewer id whose key signed the current approval."),
+    ],
+    keys_env: Annotated[
+        str,
+        typer.Option(
+            "--keys-env",
+            help="Environment variable containing a JSON map of reviewer ids to unique secrets.",
+        ),
+    ] = "ECOM_REVIEWER_KEYS_JSON",
+) -> None:
+    """Verify the reviewer signature and ensure the approved output file is unchanged."""
+    signing_key = _reviewer_signing_key(reviewer_id, keys_env)
+    valid = verify_human_approval(
+        manifest_path,
+        signing_key=signing_key,
+        reviewer_id=reviewer_id,
+    )
+    if not valid:
+        console.print("[red]Approval verification failed or asset bytes changed.[/red]")
+        raise typer.Exit(code=1)
+    console.print("[green]Approval signature and output hash are valid.[/green]")
 
 
 @app.command("benchmark-segmentation")
@@ -777,7 +986,7 @@ def benchmark_segmentation(
         console.print(
             f"{result.get('rank')}. {result['display_name']}: "
             f"IoU={result['mean_iou']:.4f}, Dice={result['mean_dice']:.4f}, "
-            f"p50={result['median_inference_seconds']}s"
+            f"p50={result['median_end_to_end_seconds']}s"
         )
 
 

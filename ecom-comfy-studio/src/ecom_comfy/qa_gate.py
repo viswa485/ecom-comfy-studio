@@ -373,6 +373,24 @@ def evaluate_asset(
     )
     decision, reasons = classify_qa_metrics(metrics, cfg)
 
+    # Pixel-space comparison is only meaningful for the campaign-relocation graph,
+    # where the intended garment geometry is preserved. Avatar composition and
+    # camera-motion outputs need different semantic/temporal validators.
+    if workflow_name != "01_campaign_relocation":
+        decision = QADecision.HUMAN_REVIEW
+        reasons = [
+            "No calibrated workflow-specific QA policy exists for this workflow; "
+            "pixel metrics are diagnostic only and cannot authorize an automated verdict."
+        ] + reasons
+    elif mask_path is None:
+        # The central/background heuristic is useful for reporting, but is not a
+        # validated garment segmentation and must never authorize automated PASS.
+        decision = QADecision.HUMAN_REVIEW
+        reasons = [
+            "No validated garment mask was supplied; heuristic-mask metrics are "
+            "diagnostic only and require human review."
+        ] + reasons
+
     return QAReport(
         sku_id=sku_id,
         workflow_name=workflow_name,

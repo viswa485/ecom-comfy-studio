@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -188,6 +189,107 @@ async def test_live_http_client_retry_upload_queue_history_and_download(
 
 
 @pytest.mark.asyncio
+async def test_live_node_preflight_reports_missing_custom_nodes() -> None:
+    import httpx
+
+    from ecom_comfy.comfy_client import ComfyClientError
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/object_info"
+        return httpx.Response(
+            200,
+            json={
+                "LoadImage": {"input": {}},
+                "SaveImage": {"input": {}},
+            },
+        )
+
+    async with httpx.AsyncClient(
+        base_url="http://comfy.local",
+        transport=httpx.MockTransport(handler),
+    ) as http:
+        client = ComfyClient(base_url="http://comfy.local", http_client=http)
+        present = await client.validate_workflow_nodes({
+            "1": {"class_type": "LoadImage", "inputs": {}},
+            "2": {"class_type": "SaveImage", "inputs": {}},
+        })
+        assert present == {"LoadImage", "SaveImage"}
+
+        with pytest.raises(ComfyClientError, match="missing required workflow node class"):
+            await client.validate_workflow_nodes({
+                "1": {"class_type": "EcomCameraMotion", "inputs": {}},
+            })
+
+
+@pytest.mark.asyncio
+async def test_queue_prompt_connects_websocket_before_submitting_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+
+    import httpx
+
+    events: list[str] = []
+    queued: dict[str, object] = {}
+    ws_urls: list[str] = []
+
+    class FakeWS:
+        def __init__(self) -> None:
+            self._messages = iter([
+                json.dumps({
+                    "type": "executing",
+                    "data": {"prompt_id": "ordered-prompt", "node": None},
+                })
+            ])
+
+        async def __aenter__(self) -> FakeWS:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        def __aiter__(self) -> FakeWS:
+            return self
+
+        async def __anext__(self) -> str:
+            try:
+                return next(self._messages)
+            except StopIteration as exc:
+                raise StopAsyncIteration from exc
+
+    def websocket_connect(url: str, **kwargs: object) -> FakeWS:
+        events.append("connect")
+        ws_urls.append(url)
+        return FakeWS()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/prompt":
+            events.append("queue")
+            queued.update(json.loads(request.content))
+            return httpx.Response(200, json={"prompt_id": "ordered-prompt"})
+        return httpx.Response(404)
+
+    monkeypatch.setattr(
+        "ecom_comfy.comfy_client.websockets.connect",
+        websocket_connect,
+    )
+    async with httpx.AsyncClient(
+        base_url="http://comfy.local",
+        transport=httpx.MockTransport(handler),
+    ) as http:
+        client = ComfyClient(base_url="http://comfy.local", http_client=http)
+        prompt_id = await client.queue_prompt_and_wait(
+            {"1": {"class_type": "LoadImage", "inputs": {}}},
+            client_id="execution-session-1",
+        )
+
+    assert prompt_id == "ordered-prompt"
+    assert events == ["connect", "queue"]
+    assert ws_urls[0].endswith("/ws?clientId=execution-session-1")
+    assert queued["client_id"] == "execution-session-1"
+
+
+@pytest.mark.asyncio
 async def test_wait_for_completion_handles_progress_and_execution_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -225,6 +327,11 @@ async def test_wait_for_completion_handles_progress_and_execution_error(
         lambda *args, **kwargs: FakeWS(ok_msgs),
     )
     client = ComfyClient(mock=False)
+
+    async def no_history(_prompt_id: str) -> bool:
+        return False
+
+    monkeypatch.setattr(client, "_history_completed", no_history)
     await client.wait_for_completion("p1", on_progress=lambda v, m: progress_events.append((v, m)))
     assert progress_events == [(5, 10)]
 
@@ -288,6 +395,87 @@ def test_still_to_video_workflow_uses_camera_motion_and_video_export(
 
 
 @pytest.mark.asyncio
+async def test_concurrent_live_executions_use_unique_upload_and_session_ids(
+    monkeypatch: pytest.MonkeyPatch,
+    workflows_dir: Path,
+    sample_studio_image: Path,
+    tmp_path: Path,
+) -> None:
+    client = ComfyClient(mock=False)
+    first_source = tmp_path / "sku-a" / "product.png"
+    second_source = tmp_path / "sku-b" / "product.png"
+    first_source.parent.mkdir()
+    second_source.parent.mkdir()
+    first_source.write_bytes(sample_studio_image.read_bytes())
+    second_source.write_bytes(sample_studio_image.read_bytes())
+
+    uploaded_names: list[str] = []
+    queued_sessions: list[str] = []
+    patched_input_names: list[str] = []
+
+    async def fake_upload(
+        image_path: Path,
+        *,
+        remote_name: str | None = None,
+        overwrite: bool = False,
+    ) -> str:
+        assert overwrite is False
+        assert remote_name is not None
+        uploaded_names.append(remote_name)
+        return remote_name
+
+    async def fake_queue_and_wait(
+        workflow: dict[str, object],
+        *,
+        client_id: str | None = None,
+        on_progress: object = None,
+    ) -> str:
+        assert client_id is not None
+        queued_sessions.append(client_id)
+        patched_input_names.append(str(workflow["2"]["inputs"]["image"]))
+        return f"prompt-{client_id}"
+
+    async def fake_history(_prompt_id: str) -> dict[str, object]:
+        return {}
+
+    async def fake_download(
+        _history: dict[str, object],
+        output_dir: Path,
+    ) -> list[Path]:
+        output_dir.mkdir(parents=True, exist_ok=True)
+        output_path = output_dir / "generated.png"
+        output_path.write_bytes(b"synthetic-output")
+        return [output_path]
+
+    monkeypatch.setattr(client, "upload_image", fake_upload)
+    monkeypatch.setattr(client, "queue_prompt_and_wait", fake_queue_and_wait)
+    monkeypatch.setattr(client, "get_history", fake_history)
+    monkeypatch.setattr(client, "download_outputs", fake_download)
+
+    workflow_path = workflows_dir / "01_campaign_relocation.json"
+    await asyncio.gather(
+        client.execute_workflow(
+            workflow_path,
+            input_image_path=first_source,
+            prompt="first product",
+            output_dir=tmp_path / "out-a",
+        ),
+        client.execute_workflow(
+            workflow_path,
+            input_image_path=second_source,
+            prompt="second product",
+            output_dir=tmp_path / "out-b",
+        ),
+    )
+
+    assert len(uploaded_names) == 2
+    assert len(set(uploaded_names)) == 2
+    assert len(queued_sessions) == 2
+    assert len(set(queued_sessions)) == 2
+    assert len(set(patched_input_names)) == 2
+
+
+@pytest.mark.asyncio
 async def test_avatar_workflow_preserves_static_avatar_and_mask_inputs(
     workflows_dir: Path,
     sample_studio_image: Path,
@@ -308,11 +496,42 @@ async def test_avatar_workflow_preserves_static_avatar_and_mask_inputs(
     workflow = result.patched_workflow
     assert workflow["2"]["inputs"]["image"] == sample_studio_image.name
     assert workflow["3"]["inputs"]["image"] == "consented_avatar_base.png"
-    assert workflow["4"]["inputs"]["image"] == "garment_alpha_mask.png"
     assert workflow["5"]["inputs"]["image"] == "avatar_tryon_mask.png"
+    assert "4" not in workflow  # Removed unused/unconnected garment-alpha input.
     assert workflow["9"]["class_type"] == "IPAdapterAdvanced"
     assert workflow["9"]["inputs"]["ipadapter"] == ["20", 0]
     assert workflow["9"]["inputs"]["attn_mask"] == ["5", 1]
+
+
+@pytest.mark.asyncio
+async def test_auxiliary_inputs_are_uploaded_and_patched(
+    workflows_dir: Path,
+    sample_studio_image: Path,
+    tmp_path: Path,
+) -> None:
+    auxiliary_root = tmp_path / "workflow-inputs"
+    avatar_dir = auxiliary_root / "SKU-AVATAR" / "02_digital_avatar_lookbook"
+    avatar_dir.mkdir(parents=True)
+    avatar_image = avatar_dir / "consented_avatar_base.png"
+    tryon_mask = avatar_dir / "avatar_tryon_mask.png"
+    avatar_image.write_bytes(sample_studio_image.read_bytes())
+    tryon_mask.write_bytes(sample_studio_image.read_bytes())
+
+    async with ComfyClient(mock=True) as client:
+        result = await client.execute_workflow(
+            workflows_dir / "02_digital_avatar_lookbook.json",
+            input_image_path=sample_studio_image,
+            prompt="studio lookbook",
+            seed=123,
+            output_dir=tmp_path / "avatar-with-inputs",
+            auxiliary_inputs={
+                "consented_avatar_base.png": avatar_image,
+                "avatar_tryon_mask.png": tryon_mask,
+            },
+        )
+
+    assert result.patched_workflow["3"]["inputs"]["image"] == "consented_avatar_base.png"
+    assert result.patched_workflow["5"]["inputs"]["image"] == "avatar_tryon_mask.png"
 
 
 @pytest.mark.asyncio
