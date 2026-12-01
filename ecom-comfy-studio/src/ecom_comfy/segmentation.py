@@ -246,7 +246,7 @@ async def _sample_vram(
         except Exception as exc:  # Telemetry must not cancel the actual model run.
             logger.debug("Could not sample ComfyUI VRAM usage: %s", exc)
         try:
-            await asyncio.wait_for(stop_event.wait(), timeout=0.25)
+            await asyncio.wait_for(stop_event.wait(), timeout=1.0)
         except TimeoutError:
             continue
 
@@ -302,7 +302,7 @@ async def run_live_segmentation_benchmark(
     weights installed. It intentionally has no mock mode: synthetic masks are
     not valid segmentation benchmark results.
     """
-    selected_models = model_ids or list(MODEL_CONFIGS)
+    selected_models = list(MODEL_CONFIGS) if model_ids is None else list(model_ids)
     unknown = sorted(set(selected_models) - set(MODEL_CONFIGS))
     if unknown:
         raise ValueError(f"Unknown segmentation model id(s): {', '.join(unknown)}")
@@ -310,6 +310,8 @@ async def run_live_segmentation_benchmark(
         raise ValueError("Select one or more unique segmentation model ids")
     if boundary_tolerance_px < 0:
         raise ValueError("boundary_tolerance_px must be >= 0")
+    if timeout_seconds <= 0:
+        raise ValueError("timeout_seconds must be > 0")
 
     if not images_dir.is_dir():
         raise FileNotFoundError(f"Image directory not found: {images_dir}")
@@ -324,6 +326,13 @@ async def run_live_segmentation_benchmark(
     )
     if not image_paths:
         raise ValueError(f"No supported input images found in {images_dir}")
+    stems = [path.stem for path in image_paths]
+    duplicate_stems = sorted({stem for stem in stems if stems.count(stem) > 1})
+    if duplicate_stems:
+        raise ValueError(
+            "Input image stems must be unique for output naming; duplicates: "
+            + ", ".join(duplicate_stems)
+        )
 
     samples: list[tuple[Path, Path]] = []
     for image_path in image_paths:
@@ -336,6 +345,16 @@ async def run_live_segmentation_benchmark(
             raise FileNotFoundError(
                 f"Expected exactly one ground-truth mask for {image_path.name}; "
                 f"found {len(matches)} in {ground_truth_dir}"
+            )
+        ground_truth = load_binary_mask(matches[0])
+        if not ground_truth.any():
+            raise ValueError(f"Ground-truth mask is empty for {image_path.name}")
+        with Image.open(image_path) as source_image:
+            expected_shape = (source_image.height, source_image.width)
+        if ground_truth.shape != expected_shape:
+            raise ValueError(
+                f"Ground-truth mask dimensions for {image_path.name} are {ground_truth.shape}; "
+                f"expected {expected_shape}"
             )
         samples.append((image_path, matches[0]))
 
