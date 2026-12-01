@@ -115,3 +115,32 @@ def test_qa_thresholds_rejects_inverted_bounds() -> None:
 
     with pytest.raises(ValueError, match="color_delta_pass_max"):
         QAThresholds(color_delta_pass_max=0.40, color_delta_retry_max=0.20)
+
+
+
+def test_qa_gate_uses_sharpness_and_mask_reliability() -> None:
+    base = QAMetrics(
+        ssim_garment=0.95,
+        color_histogram_delta=0.05,
+        garment_mask_coverage=0.35,
+        output_width=640,
+        output_height=800,
+        reference_width=640,
+        reference_height=800,
+        aspect_ratio_delta=0.0,
+        sharpness_ratio=0.40,
+        resolution_ok=True,
+        aspect_ratio_ok=True,
+    )
+    decision, reasons = classify_qa_metrics(base, QAThresholds())
+    assert decision == QADecision.RETRY
+    assert any("sharpness ratio" in reason.lower() for reason in reasons)
+
+    too_blurry = base.model_copy(update={"sharpness_ratio": 0.10})
+    decision, _ = classify_qa_metrics(too_blurry, QAThresholds())
+    assert decision == QADecision.HUMAN_REVIEW
+
+    unreliable_mask = base.model_copy(update={"garment_mask_coverage": 0.01})
+    decision, reasons = classify_qa_metrics(unreliable_mask, QAThresholds())
+    assert decision == QADecision.HUMAN_REVIEW
+    assert any("mask coverage" in reason.lower() for reason in reasons)
