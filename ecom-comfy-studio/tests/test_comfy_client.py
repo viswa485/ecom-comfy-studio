@@ -234,25 +234,45 @@ async def test_wait_for_completion_handles_progress_and_execution_error(
 
 
 
-def test_all_workflows_integrate_the_repository_brand_prompt_node(
+def test_visual_workflows_use_the_repository_brand_prompt_node(
     workflows_dir: Path,
 ) -> None:
-    for workflow_path in sorted(workflows_dir.glob("*.json")):
-        workflow = load_workflow(workflow_path)
+    for workflow_name in ("01_campaign_relocation.json", "02_digital_avatar_lookbook.json"):
+        workflow = load_workflow(workflows_dir / workflow_name)
         brand_nodes = [
             (node_id, node)
             for node_id, node in workflow.items()
             if node["class_type"] == "EcomBrandPrompt"
         ]
-        assert len(brand_nodes) == 1, workflow_path.name
+        assert len(brand_nodes) == 1, workflow_name
         brand_id, _ = brand_nodes[0]
         positive_prompt_nodes = [
             node
             for node in workflow.values()
             if node.get("_meta", {}).get("ecom_param") == "prompt"
         ]
-        assert len(positive_prompt_nodes) == 1, workflow_path.name
+        assert len(positive_prompt_nodes) == 1, workflow_name
         assert positive_prompt_nodes[0]["inputs"]["text"] == [brand_id, 0]
+
+
+def test_still_to_video_workflow_uses_camera_motion_and_video_export(
+    workflows_dir: Path,
+) -> None:
+    workflow = load_workflow(workflows_dir / "03_motion_from_stills.json")
+    camera_nodes = [
+        (node_id, node)
+        for node_id, node in workflow.items()
+        if node["class_type"] == "EcomCameraMotion"
+    ]
+    assert len(camera_nodes) == 1
+    camera_id, _ = camera_nodes[0]
+    video_nodes = [
+        node for node in workflow.values()
+        if node["class_type"] == "VHS_VideoCombine"
+    ]
+    assert len(video_nodes) == 1
+    assert video_nodes[0]["inputs"]["images"] == [camera_id, 0]
+    assert video_nodes[0]["inputs"]["format"] == "video/h264-mp4"
 
 
 
