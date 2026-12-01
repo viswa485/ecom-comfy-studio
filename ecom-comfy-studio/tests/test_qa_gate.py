@@ -184,3 +184,25 @@ def test_qa_uses_supplied_mask_and_fails_closed_on_empty_mask(
             generated_asset_path=output_path,
             mask_path=empty_path,
         )
+
+
+def test_qa_rejects_supplied_mask_with_wrong_dimensions(
+    sample_studio_image: Path,
+    tmp_path: Path,
+) -> None:
+    import pytest
+
+    with Image.open(sample_studio_image) as source:
+        width, height = source.size
+    wrong_size_mask = tmp_path / "wrong-size-mask.png"
+    Image.fromarray(np.ones((height // 2, width // 2), dtype=np.uint8) * 255).save(
+        wrong_size_mask
+    )
+    with pytest.raises(ValueError, match="do not match reference image dimensions"):
+        evaluate_asset(
+            sku_id="SKU-MASK-DIM",
+            workflow_name="segmentation-test",
+            reference_image_path=sample_studio_image,
+            generated_asset_path=sample_studio_image,
+            mask_path=wrong_size_mask,
+        )
