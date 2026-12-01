@@ -36,16 +36,23 @@ jobs:
       - name: Run test suite
         run: python -m pytest -q
 
+      - name: Check CLI command registration
+        run: |
+          ecom-comfy --help
+          ecom-comfy run --help
+          ecom-comfy benchmark-segmentation --help
+          ecom-comfy refine-mask --help
+
       - name: Lint
         run: ruff check src tests
 
       - name: Validate sample catalog and workflow inputs
         run: |
-          ecom-comfy --dry-run             --csv data/catalog_sample.csv             --workflows-dir workflows             --require-consent             --consent-registry data/consent_registry.demo.json
+          ecom-comfy run --dry-run             --csv data/catalog_sample.csv             --workflows-dir workflows             --require-consent             --consent-registry data/consent_registry.demo.json
 
       - name: Execute deterministic mock batch
         run: |
-          ecom-comfy             --csv data/catalog_sample.csv             --workflows-dir workflows             --output-dir outputs/demo             --mock             --require-consent             --consent-registry data/consent_registry.demo.json             --lighting golden_hour             --seed 42
+          ecom-comfy run             --csv data/catalog_sample.csv             --workflows-dir workflows             --output-dir outputs/demo             --mock             --require-consent             --consent-registry data/consent_registry.demo.json             --lighting golden_hour             --seed 42
 
       - name: Render screenshot from the run summary
         run: |
