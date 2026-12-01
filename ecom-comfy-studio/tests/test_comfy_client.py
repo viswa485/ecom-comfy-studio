@@ -122,10 +122,13 @@ async def test_live_http_client_retry_upload_queue_history_and_download(
 
     import httpx
 
-    attempts = {"prompt": 0}
+    attempts = {"prompt": 0, "stats": 0}
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/system_stats":
+            attempts["stats"] += 1
+            if attempts["stats"] == 1:
+                return httpx.Response(503, text="temporarily busy")
             return httpx.Response(200, json={"system": {"comfyui_version": "0.3.0"}})
         if request.url.path == "/upload/image":
             return httpx.Response(200, json={"name": "uploaded.png", "subfolder": "ecom"})
@@ -164,9 +167,14 @@ async def test_live_http_client_retry_upload_queue_history_and_download(
         )
         stats = await client.health_check()
         assert stats["system"]["comfyui_version"] == "0.3.0"
+        assert attempts["stats"] == 2  # Safe GET retry after a transient 503.
 
         uploaded = await client.upload_image(sample_studio_image)
         assert uploaded == "ecom/uploaded.png"
+
+        with pytest.raises(httpx.HTTPStatusError):
+            await client.queue_prompt({"1": {"class_type": "LoadImage", "inputs": {}}})
+        assert attempts["prompt"] == 1  # Never duplicate a generation POST.
 
         pid = await client.queue_prompt({"1": {"class_type": "LoadImage", "inputs": {}}})
         assert pid == "live-pid-123"
@@ -305,3 +313,21 @@ async def test_avatar_workflow_preserves_static_avatar_and_mask_inputs(
     assert workflow["9"]["class_type"] == "IPAdapterAdvanced"
     assert workflow["9"]["inputs"]["ipadapter"] == ["20", 0]
     assert workflow["9"]["inputs"]["attn_mask"] == ["5", 1]
+
+
+@pytest.mark.asyncio
+async def test_download_outputs_rejects_path_traversal(tmp_path: Path) -> None:
+    from ecom_comfy.comfy_client import ComfyClient, ComfyClientError
+
+    client = ComfyClient(mock=False)
+    history = {
+        "outputs": {
+            "17": {
+                "images": [
+                    {"filename": "../outside.png", "subfolder": "", "type": "output"}
+                ]
+            }
+        }
+    }
+    with pytest.raises(ComfyClientError, match="unsafe ComfyUI output filename"):
+        await client.download_outputs(history, tmp_path / "downloads")
