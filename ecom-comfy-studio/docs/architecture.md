@@ -9,6 +9,12 @@
 5. **Evidence:** each output gets a QA JSON report and a provenance JSON manifest containing source/output/workflow hashes, the exact patched workflow snapshot, the ComfyUI version, the consent-registry snapshot hash (when supplied), and each uploaded auxiliary input's source path, remote filename and SHA-256 digest. Model-weight hashes and custom-node revisions still need to be recorded by a deployment-specific lockfile.
 6. **Release:** a QA PASS remains awaiting human approval. The repository does not publish to a CDN.
 
+## Signed human review
+
+`ecom-comfy review-asset` appends an HMAC-SHA256 reviewer decision to the provenance manifest. The signature covers the reviewer id, decision, rationale, timestamp, output SHA-256 and a canonical hash of the immutable provenance evidence. Approval is refused unless registry-backed consent is verified and QA is PASS. `ecom-comfy verify-approval` rechecks the reviewer signature, current output bytes and evidence hash.
+
+This is a local signed audit mechanism, not an identity provider. The deployment must store a unique high-entropy secret per reviewer in a secret manager and expose the relevant key map only to authorized processes. The CLI does not provide SSO, MFA, revocation workflows, centralized access control, or an immutable remote event store. A production release service should verify the signature server-side and independently enforce policy.
+
 ## Trust boundaries
 
 - The consent registry is an input supplied by the deploying organization. A string identifier or a JSON file is not, by itself, proof that a real-world consent process is lawful or sufficient.
