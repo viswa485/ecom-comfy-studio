@@ -76,6 +76,7 @@ class ProvenanceManifest(BaseModel):
     segmentation_model: str | None = None
     segmentation_mask_path: str | None = None
     segmentation_mask_sha256: str | None = None
+    auxiliary_inputs: dict[str, dict[str, str]] = Field(default_factory=dict)
     output_asset_path: str
     output_asset_sha256: str
     prompt_id: str
@@ -162,6 +163,7 @@ def build_provenance_manifest(
         segmentation_model=segmentation_model,
         segmentation_mask_path=(str(segmentation_mask_path) if segmentation_mask_path else None),
         segmentation_mask_sha256=mask_hash,
+        auxiliary_inputs=execution_result.auxiliary_inputs,
         output_asset_path=str(output_asset_path),
         output_asset_sha256=output_hash,
         prompt_id=execution_result.prompt_id,
