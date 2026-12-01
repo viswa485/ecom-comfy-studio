@@ -638,6 +638,7 @@ class ComfyClient:
                 f"unexpected={sorted(unexpected_auxiliary)}"
             )
 
+        auxiliary_input_records: dict[str, dict[str, str]] = {}
         for node in patched.values():
             if node.get("class_type") != "LoadImage":
                 continue
@@ -653,11 +654,21 @@ class ComfyClient:
                 f"ecom_{uuid.uuid4().hex}_{auxiliary_path.name}"
                 if not self.mock else auxiliary_path.name
             )
-            node["inputs"]["image"] = await self.upload_image(
+            uploaded_auxiliary_name = await self.upload_image(
                 auxiliary_path,
                 remote_name=remote_name,
                 overwrite=False,
             )
+            node["inputs"]["image"] = uploaded_auxiliary_name
+            digest = hashlib.sha256()
+            with auxiliary_path.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(65536), b""):
+                    digest.update(chunk)
+            auxiliary_input_records[current_name] = {
+                "source_path": str(auxiliary_path),
+                "sha256": digest.hexdigest(),
+                "comfyui_filename": uploaded_auxiliary_name,
+            }
 
         patched_hash = compute_workflow_hash(patched)
 
@@ -693,6 +704,7 @@ class ComfyClient:
             lighting_preset=lighting_cfg.name,
             output_files=output_files,
             mock_mode=self.mock,
+            auxiliary_inputs=auxiliary_input_records,
             patched_workflow=patched,
         )
 
