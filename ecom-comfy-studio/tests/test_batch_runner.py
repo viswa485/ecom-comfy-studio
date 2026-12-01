@@ -245,11 +245,11 @@ def test_batch_preflight_validates_per_sku_workflow_inputs(
     from ecom_comfy.batch_runner import validate_batch_inputs
 
     csv_path = tmp_path / "avatar-catalog.csv"
-    csv_path.write_text(
-        "sku_id,product_category,studio_image_path,campaign_brief,model_consent_id\\n"
-        f"SKU-AVATAR,dresses,{sample_studio_image},lookbook,CONSENT-1\\n",
-        encoding="utf-8",
-    )
+    csv_lines = [
+        "sku_id,product_category,studio_image_path,campaign_brief,model_consent_id",
+        f"SKU-AVATAR,dresses,{sample_studio_image},lookbook,CONSENT-1",
+    ]
+    csv_path.write_text(chr(10).join(csv_lines) + chr(10), encoding="utf-8")
     inputs_root = tmp_path / "workflow-inputs"
     avatar_dir = inputs_root / "SKU-AVATAR" / "02_digital_avatar_lookbook"
     avatar_dir.mkdir(parents=True)
