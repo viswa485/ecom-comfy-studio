@@ -199,15 +199,135 @@ class EcomAssetReleaseGate:
         return decide_asset_release(qa_decision, consent_verified, human_approved)
 
 
+def render_camera_motion(
+    image: Any,
+    *,
+    frame_count: int,
+    zoom_start: float,
+    zoom_end: float,
+    pan_x_start: float,
+    pan_x_end: float,
+    pan_y_start: float,
+    pan_y_end: float,
+    easing: str = "ease_in_out",
+) -> Any:
+    """Create deterministic camera-motion frames from one HxWxC NumPy image."""
+    import cv2
+    import numpy as np
+
+    if image.ndim != 3 or image.shape[2] not in (3, 4):
+        raise ValueError("image must be an HxWxC RGB or RGBA array")
+    if not 2 <= frame_count <= 240:
+        raise ValueError("frame_count must be between 2 and 240")
+    if easing not in {"linear", "ease_in_out"}:
+        raise ValueError("easing must be 'linear' or 'ease_in_out'")
+    if not 0.5 <= zoom_start <= 2.0 or not 0.5 <= zoom_end <= 2.0:
+        raise ValueError("zoom values must be between 0.5 and 2.0")
+    for value in (pan_x_start, pan_x_end, pan_y_start, pan_y_end):
+        if not -0.25 <= value <= 0.25:
+            raise ValueError("pan offsets must be between -0.25 and 0.25")
+
+    height, width = image.shape[:2]
+    center = (width / 2.0, height / 2.0)
+    frames = []
+    for index in range(frame_count):
+        t = index / (frame_count - 1)
+        if easing == "ease_in_out":
+            t = t * t * (3.0 - 2.0 * t)
+        zoom = zoom_start + (zoom_end - zoom_start) * t
+        pan_x = pan_x_start + (pan_x_end - pan_x_start) * t
+        pan_y = pan_y_start + (pan_y_end - pan_y_start) * t
+
+        transform = cv2.getRotationMatrix2D(center, 0.0, zoom)
+        transform[0, 2] += pan_x * width
+        transform[1, 2] += pan_y * height
+        frame = cv2.warpAffine(
+            image,
+            transform,
+            (width, height),
+            flags=cv2.INTER_CUBIC,
+            borderMode=cv2.BORDER_REFLECT_101,
+        )
+        frames.append(frame)
+
+    return np.stack(frames, axis=0)
+
+
+class EcomCameraMotion:
+    """Generate a deterministic pan/zoom sequence for product-page video."""
+
+    @classmethod
+    def INPUT_TYPES(cls) -> dict[str, Any]:
+        return {
+            "required": {
+                "image": ("IMAGE",),
+                "frame_count": ("INT", {"default": 48, "min": 2, "max": 240}),
+                "zoom_start": ("FLOAT", {"default": 1.0, "min": 0.5, "max": 2.0}),
+                "zoom_end": ("FLOAT", {"default": 1.10, "min": 0.5, "max": 2.0}),
+                "pan_x_start": ("FLOAT", {"default": -0.01, "min": -0.25, "max": 0.25}),
+                "pan_x_end": ("FLOAT", {"default": 0.01, "min": -0.25, "max": 0.25}),
+                "pan_y_start": ("FLOAT", {"default": 0.0, "min": -0.25, "max": 0.25}),
+                "pan_y_end": ("FLOAT", {"default": -0.01, "min": -0.25, "max": 0.25}),
+                "easing": (["linear", "ease_in_out"],),
+            }
+        }
+
+    RETURN_TYPES = ("IMAGE",)
+    RETURN_NAMES = ("frames",)
+    FUNCTION = "generate"
+    CATEGORY = "Ecom Studio/Video"
+
+    def generate(
+        self,
+        image: Any,
+        frame_count: int,
+        zoom_start: float,
+        zoom_end: float,
+        pan_x_start: float,
+        pan_x_end: float,
+        pan_y_start: float,
+        pan_y_end: float,
+        easing: str,
+    ) -> tuple[Any]:
+        import numpy as np
+        import torch
+
+        if image.ndim != 4:
+            raise ValueError("ComfyUI IMAGE input must have shape [batch, height, width, channels]")
+        input_images = image.detach().cpu().numpy()
+        sequences = [
+            render_camera_motion(
+                sample,
+                frame_count=frame_count,
+                zoom_start=zoom_start,
+                zoom_end=zoom_end,
+                pan_x_start=pan_x_start,
+                pan_x_end=pan_x_end,
+                pan_y_start=pan_y_start,
+                pan_y_end=pan_y_end,
+                easing=easing,
+            )
+            for sample in input_images
+        ]
+        frames = np.concatenate(sequences, axis=0)
+        output = torch.from_numpy(np.ascontiguousarray(frames)).to(
+            device=image.device,
+            dtype=image.dtype,
+        )
+        return (output,)
+
+
 NODE_CLASS_MAPPINGS = {
     "EcomBrandPrompt": EcomBrandPrompt,
     "EcomSKUValidator": EcomSKUValidator,
     "EcomConsentRegistryGate": EcomConsentRegistryGate,
     "EcomAssetReleaseGate": EcomAssetReleaseGate,
+    "EcomCameraMotion": EcomCameraMotion,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
     "EcomBrandPrompt": "Ecom Brand Prompt",
     "EcomSKUValidator": "Ecom SKU Validator",
     "EcomConsentRegistryGate": "Ecom Consent Registry Gate",
     "EcomAssetReleaseGate": "Ecom Asset Release Gate",
+    "EcomCameraMotion": "Ecom Camera Motion",
 }
