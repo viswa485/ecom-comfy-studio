@@ -22,7 +22,10 @@
   "3": {
     "class_type": "BiRefNetSegmentation",
     "inputs": {
-      "image": ["2", 0],
+      "image": [
+        "2",
+        0
+      ],
       "model": "BiRefNet-general",
       "refine_foreground": true
     },
@@ -33,7 +36,10 @@
   "4": {
     "class_type": "InvertMask",
     "inputs": {
-      "mask": ["3", 1]
+      "mask": [
+        "3",
+        1
+      ]
     },
     "_meta": {
       "title": "Stage 1: Invert Mask for Background Inpainting"
@@ -42,8 +48,14 @@
   "5": {
     "class_type": "CLIPTextEncode",
     "inputs": {
-      "text": "{{CAMPAIGN_BRIEF}}, {{LIGHTING_PROMPT}}, editorial fashion campaign location, photorealistic, 8k uhd",
-      "clip": ["1", 1]
+      "text": [
+        "18",
+        0
+      ],
+      "clip": [
+        "1",
+        1
+      ]
     },
     "_meta": {
       "title": "Stage 2: Positive Campaign Prompt",
@@ -54,7 +66,10 @@
     "class_type": "CLIPTextEncode",
     "inputs": {
       "text": "altered garment silhouette, distorted fabric logo, oversaturated colors, blurry, watermark, lowres",
-      "clip": ["1", 1]
+      "clip": [
+        "1",
+        1
+      ]
     },
     "_meta": {
       "title": "Stage 2: Negative Guardrail Prompt",
@@ -64,14 +79,29 @@
   "7": {
     "class_type": "ICLightRelightConditioning",
     "inputs": {
-      "positive": ["5", 0],
-      "negative": ["6", 0],
-      "vae": ["1", 2],
-      "foreground_image": ["3", 0],
-      "foreground_mask": ["3", 1],
+      "positive": [
+        "5",
+        0
+      ],
+      "negative": [
+        "6",
+        0
+      ],
+      "vae": [
+        "1",
+        2
+      ],
+      "foreground_image": [
+        "3",
+        0
+      ],
+      "foreground_mask": [
+        "3",
+        1
+      ],
       "lighting_preset": "studio_softbox",
       "color_temperature_k": 5600,
-      "intensity": 1.0,
+      "intensity": 1,
       "light_direction": "front_45_left"
     },
     "_meta": {
@@ -82,9 +112,18 @@
   "8": {
     "class_type": "VAEEncodeForInpaint",
     "inputs": {
-      "pixels": ["2", 0],
-      "vae": ["1", 2],
-      "mask": ["4", 0],
+      "pixels": [
+        "2",
+        0
+      ],
+      "vae": [
+        "1",
+        2
+      ],
+      "mask": [
+        "4",
+        0
+      ],
       "grow_mask_by": 8
     },
     "_meta": {
@@ -94,7 +133,10 @@
   "9": {
     "class_type": "CannyEdgePreprocessor",
     "inputs": {
-      "image": ["2", 0],
+      "image": [
+        "2",
+        0
+      ],
       "low_threshold": 100,
       "high_threshold": 200,
       "resolution": 1024
@@ -115,12 +157,24 @@
   "11": {
     "class_type": "ControlNetApplyAdvanced",
     "inputs": {
-      "positive": ["7", 0],
-      "negative": ["7", 1],
-      "control_net": ["10", 0],
-      "image": ["9", 0],
+      "positive": [
+        "7",
+        0
+      ],
+      "negative": [
+        "7",
+        1
+      ],
+      "control_net": [
+        "10",
+        0
+      ],
+      "image": [
+        "9",
+        0
+      ],
       "strength": 0.85,
-      "start_percent": 0.0,
+      "start_percent": 0,
       "end_percent": 0.85
     },
     "_meta": {
@@ -130,10 +184,22 @@
   "12": {
     "class_type": "KSampler",
     "inputs": {
-      "model": ["1", 0],
-      "positive": ["11", 0],
-      "negative": ["11", 1],
-      "latent_image": ["8", 0],
+      "model": [
+        "1",
+        0
+      ],
+      "positive": [
+        "11",
+        0
+      ],
+      "negative": [
+        "11",
+        1
+      ],
+      "latent_image": [
+        "8",
+        0
+      ],
       "seed": 42,
       "steps": 28,
       "cfg": 6.5,
@@ -149,8 +215,14 @@
   "13": {
     "class_type": "VAEDecode",
     "inputs": {
-      "samples": ["12", 0],
-      "vae": ["1", 2]
+      "samples": [
+        "12",
+        0
+      ],
+      "vae": [
+        "1",
+        2
+      ]
     },
     "_meta": {
       "title": "Stage 4: Decode Relit Campaign Image"
@@ -159,9 +231,18 @@
   "14": {
     "class_type": "ImageCompositeMasked",
     "inputs": {
-      "destination": ["13", 0],
-      "source": ["2", 0],
-      "mask": ["3", 1],
+      "destination": [
+        "13",
+        0
+      ],
+      "source": [
+        "2",
+        0
+      ],
+      "mask": [
+        "3",
+        1
+      ],
       "x": 0,
       "y": 0,
       "resize_source": false
@@ -182,8 +263,14 @@
   "16": {
     "class_type": "ImageUpscaleWithModel",
     "inputs": {
-      "upscale_model": ["15", 0],
-      "image": ["14", 0]
+      "upscale_model": [
+        "15",
+        0
+      ],
+      "image": [
+        "14",
+        0
+      ]
     },
     "_meta": {
       "title": "Stage 4: Upscale Campaign Asset"
@@ -192,12 +279,29 @@
   "17": {
     "class_type": "SaveImage",
     "inputs": {
-      "images": ["16", 0],
+      "images": [
+        "16",
+        0
+      ],
       "filename_prefix": "campaign_relocation"
     },
     "_meta": {
       "title": "Stage 4: Save Campaign Relocation Asset",
       "ecom_param": "output_asset"
+    }
+  },
+  "18": {
+    "inputs": {
+      "brand_name": "Ecom Studio Demo",
+      "campaign_brief": "{{CAMPAIGN_BRIEF}}",
+      "visual_tone": "premium editorial fashion campaign, photorealistic location photography, refined natural composition",
+      "brand_colors": "preserve the exact reference garment hue, saturation and material appearance",
+      "hard_constraints": "preserve garment silhouette, cut, seam placement, buttons, zippers, logos and fabric texture; do not invent product details"
+    },
+    "class_type": "EcomBrandPrompt",
+    "_meta": {
+      "title": "Ecom Studio: Brand Prompt Composer",
+      "ecom_param": "brand_prompt"
     }
   }
 }
