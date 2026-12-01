@@ -85,30 +85,35 @@ flowchart LR
 
 ## 2. `02_digital_avatar_lookbook.json` — Consented Digital Avatar Try-On
 
-Transfers a studio garment onto a consented digital avatar plate while preserving avatar pose and garment fabric drape.
+Composes a studio garment reference onto a separately supplied approved avatar pose plate using SDXL IP-Adapter Plus, OpenPose ControlNet and prepared alpha masks. The graph expects three external inputs: the avatar plate, garment foreground mask and avatar try-on mask; see the dependency guide.
 
 ```mermaid
 flowchart LR
-    subgraph S1["Stage 1: Dual Segmentation"]
-        N2["2: LoadImage Garment (input_image)"] --> N4["4: SAM2GarmentSegment (Garment)"]
-        N3["3: LoadImage Avatar Plate"] --> N5["5: SAM2GarmentSegment (Avatar Region)"]
+    subgraph S1["Stage 1: Explicit Source and Mask Inputs"]
+        N2["2: LoadImage Garment (input_image)"]
+        N3["3: LoadImage Approved Avatar Plate"]
+        N4["4: LoadImage Garment Alpha Mask"]
+        N5["5: LoadImage Avatar Try-On Mask"]
     end
 
-    subgraph S2["Stage 2: Relighting & Garment Transfer"]
-        N1["1: CheckpointLoaderSimple"] --> N6["6: CLIPTextEncode (prompt)"]
-        N1 --> N7["7: CLIPTextEncode (negative_prompt)"]
-        N6 --> N8["8: ICLightRelightConditioning (lighting_preset)"]
+    subgraph S2["Stage 2: Brand Prompt, Relighting and IP-Adapter"]
+        N1["1: SDXL CheckpointLoaderSimple"] --> N6["6: CLIPTextEncode (brand prompt)"]
+        N1 --> N7["7: CLIPTextEncode (negative prompt)"]
+        N6 --> N8["8: ICLightRelightConditioning"]
         N7 --> N8
+        N2 --> N8
         N4 --> N8
-        N1 --> N9["9: IPAdapterGarmentTransfer"]
-        N4 --> N9
+        N1 --> N9["9: IPAdapterAdvanced"]
+        N20["20: IPAdapterModelLoader"] --> N9
+        N2 --> N9
+        N5 --> N9
         N3 --> N10["10: VAEEncodeForInpaint"]
         N5 --> N10
     end
 
-    subgraph S3["Stage 3: Pose ControlNet & Sampling"]
+    subgraph S3["Stage 3: OpenPose ControlNet and Sampling"]
         N3 --> N11["11: OpenposePreprocessor"]
-        N12["12: ControlNetLoader (OpenPose)"] --> N13["13: ControlNetApplyAdvanced"]
+        N12["12: SDXL OpenPose ControlNet"] --> N13["13: ControlNetApplyAdvanced"]
         N8 --> N13
         N11 --> N13
         N9 --> N14["14: KSampler (seed)"]
@@ -116,13 +121,15 @@ flowchart LR
         N10 --> N14
     end
 
-    subgraph S4["Stage 4: Decode & Upscale"]
+    subgraph S4["Stage 4: Decode and Upscale"]
         N14 --> N15["15: VAEDecode"]
-        N16["16: UpscaleModelLoader"] --> N17["17: ImageUpscaleWithModel"]
+        N16["16: Upscaler Loader"] --> N17["17: ImageUpscaleWithModel"]
         N15 --> N17
-        N17 --> N18["18: SaveImage (output_asset)"]
+        N17 --> N18["18: SaveImage"]
     end
 ```
+
+
 
 ---
 
