@@ -96,7 +96,25 @@ Each asset gets a QA JSON report and provenance JSON manifest, including SHA-256
 
 ### Human release gate
 
-Automated QA PASS does not make an asset publishable. The graph-level release node requires QA PASS, verified consent and a human approval input. A persistent authenticated review queue and publication/CDN integration are outside this repository.
+Automated QA PASS does not make an asset publishable. The graph-level release node requires QA PASS, verified consent and a human approval input. The CLI also supports a signed review record bound to the exact output bytes and provenance evidence:
+
+```bash
+# Configure this JSON map through a secret manager; each reviewer id must have a unique
+# random secret of at least 32 bytes. Never commit the value to the repository.
+export ECOM_REVIEWER_KEYS_JSON='{"creative-lead":"<unique-random-secret-at-least-32-bytes>"}'
+
+ecom-comfy review-asset \
+  --manifest outputs/SKU-0001/01_campaign_relocation/asset.provenance.json \
+  --reviewer-id creative-lead \
+  --decision approve \
+  --reason "Reviewed garment fidelity, composition and campaign brief"
+
+ecom-comfy verify-approval \
+  --manifest outputs/SKU-0001/01_campaign_relocation/asset.provenance.json \
+  --reviewer-id creative-lead
+```
+
+Approval requires a PASS QA verdict and verified consent. Verification fails if the output file or signed provenance evidence changes. Reviewer IDs are mapped to unique HMAC secrets; the CLI does not authenticate a person, manage credentials, provide SSO/MFA, or replace a managed identity provider. Secrets must be provisioned and rotated outside this repository. A hosted review queue and publication/CDN integration remain deployment work.
 
 ## Setup
 
