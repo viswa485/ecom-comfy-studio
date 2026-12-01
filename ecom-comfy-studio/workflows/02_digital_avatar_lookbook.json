@@ -305,7 +305,7 @@
   "19": {
     "inputs": {
       "brand_name": "Ecom Studio Demo",
-      "campaign_brief": "{{CAMPAIGN_BRIEF}}",
+      "campaign_brief": "{{CAMPAIGN_BRIEF}}, {{LIGHTING_PROMPT}}",
       "visual_tone": "full-body premium fashion lookbook, natural fabric drape, consistent studio lighting and realistic proportions",
       "brand_colors": "preserve the source garment color, pattern, print and material",
       "hard_constraints": "preserve garment construction and fit; preserve the approved avatar pose and proportions; avoid extra limbs, distorted hands and altered logos"
