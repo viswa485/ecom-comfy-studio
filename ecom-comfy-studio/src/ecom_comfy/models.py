@@ -120,6 +120,8 @@ class QAReport(BaseModel):
     workflow_name: str
     reference_image_path: str
     generated_asset_path: str
+    garment_mask_path: str | None = None
+    garment_mask_source: str = "heuristic_fallback"
     evaluated_frame_path: str | None = None
     decision: QADecision
     reasons: list[str] = Field(default_factory=list)
