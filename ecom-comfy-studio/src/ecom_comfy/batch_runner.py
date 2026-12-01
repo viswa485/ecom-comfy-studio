@@ -6,6 +6,7 @@ import asyncio
 import csv
 import json
 import logging
+import time
 from pathlib import Path
 from typing import Annotated
 
@@ -50,6 +51,7 @@ class BatchAssetSummary(BaseModel):
     color_histogram_delta: float
     consent_verified: bool
     attempts: int = 1
+    duration_seconds: float = Field(default=0.0, ge=0.0)
     qa_report_path: str
     provenance_path: str
 
@@ -71,6 +73,8 @@ class BatchRunSummary(BaseModel):
     total_jobs: int
     total_assets: int
     failed_jobs: int = 0
+    duration_seconds: float = Field(default=0.0, ge=0.0)
+    jobs_per_minute: float = Field(default=0.0, ge=0.0)
     counts_by_decision: dict[str, int]
     assets: list[BatchAssetSummary]
     errors: list[BatchErrorSummary] = Field(default_factory=list)
@@ -221,6 +225,7 @@ async def run_batch_async(
         consent_registry_path=consent_registry_path,
     )
     qa_cfg = thresholds or QAThresholds()
+    batch_started = time.perf_counter()
     output_dir.mkdir(parents=True, exist_ok=True)
 
     semaphore = asyncio.Semaphore(max(1, concurrency))
@@ -249,6 +254,7 @@ async def run_batch_async(
                 wf_path: Path,
             ) -> list[BatchAssetSummary]:
                 async with semaphore:
+                    job_started = time.perf_counter()
                     job_dir = output_dir / item.sku_id / wf_path.stem
                     prompt = (
                         f"{item.product_category} fashion product photography, "
@@ -328,6 +334,7 @@ async def run_batch_async(
                                     color_histogram_delta=qa_report.metrics.color_histogram_delta,
                                     consent_verified=manifest.consent_verified,
                                     attempts=attempts_used,
+                                    duration_seconds=round(time.perf_counter() - job_started, 3),
                                     qa_report_path=str(qa_path),
                                     provenance_path=str(prov_path),
                                 )
@@ -362,6 +369,7 @@ async def run_batch_async(
     for entry in asset_summaries:
         counts[entry.qa_decision.value] += 1
 
+    elapsed_seconds = max(0.0, time.perf_counter() - batch_started)
     summary = BatchRunSummary(
         catalog_csv=str(csv_path),
         mock_mode=mock,
@@ -369,6 +377,9 @@ async def run_batch_async(
         total_jobs=total_jobs,
         total_assets=len(asset_summaries),
         failed_jobs=len(job_errors),
+        duration_seconds=round(elapsed_seconds, 3),
+        jobs_per_minute=round(total_jobs / (elapsed_seconds / 60.0), 2)
+        if elapsed_seconds > 0 else 0.0,
         counts_by_decision=counts,
         assets=asset_summaries,
         errors=job_errors,
@@ -489,6 +500,20 @@ def run(
         float,
         typer.Option("--color-delta-pass-max", help="Maximum garment color delta for PASS."),
     ] = 0.15,
+    sharpness_ratio_retry_min: Annotated[
+        float,
+        typer.Option(
+            "--sharpness-ratio-retry-min",
+            help="Minimum generated/reference sharpness ratio before retry.",
+        ),
+    ] = 0.55,
+    sharpness_ratio_review_min: Annotated[
+        float,
+        typer.Option(
+            "--sharpness-ratio-review-min",
+            help="Sharpness ratio below this level requires human review.",
+        ),
+    ] = 0.25,
     log_level: Annotated[
         str,
         typer.Option("--log-level", help="Logging verbosity (DEBUG, INFO, WARNING, ERROR)."),
@@ -517,6 +542,8 @@ def run(
     thresholds = QAThresholds(
         ssim_pass_min=ssim_pass_min,
         color_delta_pass_max=color_delta_pass_max,
+        sharpness_ratio_retry_min=sharpness_ratio_retry_min,
+        sharpness_ratio_review_min=sharpness_ratio_review_min,
     )
     summary = asyncio.run(
         run_batch_async(
