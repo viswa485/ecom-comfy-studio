@@ -2,7 +2,7 @@
   "1": {
     "class_type": "CheckpointLoaderSimple",
     "inputs": {
-      "ckpt_name": "flux1-dev-fp8.safetensors"
+      "ckpt_name": "sd_xl_base_1.0.safetensors"
     },
     "_meta": {
       "title": "Load Avatar Lookbook Checkpoint"
@@ -30,31 +30,23 @@
     }
   },
   "4": {
-    "class_type": "SAM2GarmentSegment",
+    "class_type": "LoadImage",
     "inputs": {
-      "image": [
-        "2",
-        0
-      ],
-      "prompt": "garment apparel product",
-      "threshold": 0.45
+      "image": "garment_alpha_mask.png",
+      "upload": "image"
     },
     "_meta": {
-      "title": "Stage 1: SAM2 Garment Mask Extraction"
+      "title": "Load Prepared Garment Alpha Mask"
     }
   },
   "5": {
-    "class_type": "SAM2GarmentSegment",
+    "class_type": "LoadImage",
     "inputs": {
-      "image": [
-        "3",
-        0
-      ],
-      "prompt": "upper and lower clothing region",
-      "threshold": 0.4
+      "image": "avatar_tryon_mask.png",
+      "upload": "image"
     },
     "_meta": {
-      "title": "Stage 1: Segment Avatar Try-On Region"
+      "title": "Load Prepared Avatar Try-On Mask"
     }
   },
   "6": {
@@ -104,7 +96,7 @@
         2
       ],
       "foreground_image": [
-        "4",
+        "2",
         0
       ],
       "foreground_mask": [
@@ -122,25 +114,33 @@
     }
   },
   "9": {
-    "class_type": "IPAdapterGarmentTransfer",
+    "class_type": "IPAdapterAdvanced",
     "inputs": {
       "model": [
         "1",
         0
       ],
-      "garment_image": [
-        "4",
+      "ipadapter": [
+        "20",
         0
       ],
-      "garment_mask": [
-        "4",
-        1
+      "image": [
+        "2",
+        0
       ],
       "weight": 0.92,
-      "noise": 0.15
+      "weight_type": "ease in-out",
+      "combine_embeds": "concat",
+      "start_at": 0,
+      "end_at": 0.85,
+      "embeds_scaling": "V only",
+      "attn_mask": [
+        "5",
+        1
+      ]
     },
     "_meta": {
-      "title": "Stage 2: Bind Garment Texture via IP-Adapter"
+      "title": "Stage 2: Apply SDXL IP-Adapter Garment Reference"
     }
   },
   "10": {
@@ -314,6 +314,15 @@
     "_meta": {
       "title": "Ecom Studio: Brand Prompt Composer",
       "ecom_param": "brand_prompt"
+    }
+  },
+  "20": {
+    "class_type": "IPAdapterModelLoader",
+    "inputs": {
+      "ipadapter_file": "ip-adapter-plus_sdxl_vit-h.safetensors"
+    },
+    "_meta": {
+      "title": "Load SDXL IP-Adapter Plus Weights"
     }
   }
 }
