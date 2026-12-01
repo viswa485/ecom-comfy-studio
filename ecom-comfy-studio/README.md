@@ -82,7 +82,7 @@ Verdicts are `PASS`, `RETRY` or `HUMAN_REVIEW`. Only campaign relocation with a 
 
 ### Fashion segmentation benchmark
 
-Three workflow adapters integrate the upstream ComfyUI-RMBG classes `BiRefNetRMBG`, `ClothesSegment` and `FashionSegmentClothing`. Run `ecom-comfy benchmark-segmentation --help` for options. The benchmark uses manually annotated masks and reports IoU, Dice, precision, recall, boundary F1, inference latency and sampled VRAM. It deliberately does not support mock scoring.
+Three workflow adapters integrate the upstream ComfyUI-RMBG classes `BiRefNetRMBG`, `ClothesSegment` and `FashionSegmentClothing`. Run `ecom-comfy benchmark-segmentation --help` for options. The benchmark uses manually annotated masks and reports IoU, Dice, precision, recall, boundary F1, end-to-end runtime and sampled VRAM. It deliberately does not support mock scoring.
 
 The `ecom-comfy refine-mask` command removes small foreground islands, fills small enclosed holes and optionally applies morphology/edge feathering. To use a labelled output mask during a normal batch run, pass `--segmentation-mask-dir` and `--segmentation-model` to `ecom-comfy run`. The mask directory must contain a non-empty PNG named `<sku_id>.png` for each SKU. QA and provenance reports retain mask source, model label and SHA-256 hash.
 
