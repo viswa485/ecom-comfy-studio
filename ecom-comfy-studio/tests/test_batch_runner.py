@@ -297,8 +297,8 @@ def test_batch_preflight_rejects_directory_instead_of_image_file(
 
     csv_path = tmp_path / "directory-source.csv"
     csv_path.write_text(
-        "sku_id,product_category,studio_image_path,campaign_brief,model_consent_id\\n"
-        f"SKU-DIR,outerwear,{tmp_path},studio,CONSENT-1\\n",
+        "sku_id,product_category,studio_image_path,campaign_brief,model_consent_id\n"
+        f"SKU-DIR,outerwear,{tmp_path},studio,CONSENT-1\n",
         encoding="utf-8",
     )
     with pytest.raises(FileNotFoundError, match="Missing studio image file"):
