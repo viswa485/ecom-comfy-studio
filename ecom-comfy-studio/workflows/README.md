@@ -14,6 +14,29 @@ All workflows in this directory are stored in **ComfyUI API-format JSON** so the
 | `lighting_preset` | `inputs.lighting_preset`, `color_temperature_k`, `intensity`, `light_direction` | Standardized lighting rig metadata |
 | `seed` | `inputs.seed` / `inputs.noise_seed` | Deterministic sampling seed |
 | `output_asset` | `inputs.filename_prefix` | Output naming convention (`{sku_id}_{workflow_name}`) |
+| `brand_prompt` | `inputs.campaign_brief` | Repository custom node composes the campaign brief, lighting direction, brand tone, color policy and hard product constraints |
+
+---
+
+## Repository custom-node integration
+
+All three workflow JSONs now route their positive prompt through the repository's
+`EcomBrandPrompt` V1 custom node:
+
+| Workflow | Brand node | Positive prompt node |
+| --- | ---: | ---: |
+| `01_campaign_relocation.json` | `18` | `5` |
+| `02_digital_avatar_lookbook.json` | `19` | `6` |
+| `03_motion_from_stills.json` | `18` | `4` |
+
+The Python workflow patcher updates the custom node's `campaign_brief` field and
+preserves the link into `CLIPTextEncode`. It must not replace a node-link pair
+with a literal string.
+
+Install the custom node pack using [custom_nodes/README.md](../custom_nodes/README.md).
+The other three custom nodes (catalog validator, consent gate and release gate) are
+available for reuse in graph-based preflight/review flows. The Python batch runner
+performs its own registry check before generation when `--require-consent` is set.
 
 ---
 
