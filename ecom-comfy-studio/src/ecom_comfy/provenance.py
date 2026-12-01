@@ -6,6 +6,7 @@ import hashlib
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -44,7 +45,7 @@ def is_consent_verified(
 class ProvenanceManifest(BaseModel):
     """Audit manifest; a verified flag is meaningful only relative to the registry snapshot hash."""
 
-    schema_version: str = "1.2.0"
+    schema_version: str = "1.3.0"
     asset_id: str
     sku_id: str
     product_category: str
@@ -52,6 +53,8 @@ class ProvenanceManifest(BaseModel):
     workflow_path: str
     workflow_hash: str
     patched_workflow_hash: str
+    patched_workflow_snapshot: dict[str, Any]
+    comfyui_version: str = "not-recorded"
     model_consent_id: str
     consent_verified: bool
     consent_status: str
@@ -90,6 +93,7 @@ def build_provenance_manifest(
     qa_report: QAReport,
     consent_registry_path: Path | None = None,
     consent_purpose: str = "campaign_image",
+    comfyui_version: str = "not-recorded",
     segmentation_mask_path: Path | None = None,
     segmentation_model: str | None = None,
     timestamp: datetime | None = None,
@@ -135,6 +139,8 @@ def build_provenance_manifest(
         workflow_path=str(workflow_path),
         workflow_hash=execution_result.workflow_hash,
         patched_workflow_hash=execution_result.patched_workflow_hash,
+        patched_workflow_snapshot=execution_result.patched_workflow,
+        comfyui_version=comfyui_version,
         model_consent_id=catalog_item.model_consent_id.strip(),
         consent_verified=consent.verified,
         consent_status=consent.status,
