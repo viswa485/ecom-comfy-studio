@@ -52,8 +52,9 @@ def test_patch_workflow_does_not_mutate_template_and_applies_params(
     assert compute_workflow_hash(template) == original_hash
     assert compute_workflow_hash(patched) != original_hash
     assert patched["2"]["inputs"]["image"] == "uploaded_trench.png"
-    assert "Parisian limestone courtyard" in patched["5"]["inputs"]["text"]
-    assert "3800K golden hour" in patched["5"]["inputs"]["text"]
+    assert patched["5"]["inputs"]["text"] == ["18", 0]
+    assert "Parisian limestone courtyard" in patched["18"]["inputs"]["campaign_brief"]
+    assert "3800K golden hour" in patched["18"]["inputs"]["campaign_brief"]
     assert patched["7"]["inputs"]["lighting_preset"] == "golden_hour"
     assert patched["7"]["inputs"]["color_temperature_k"] == 3800
     assert patched["12"]["inputs"]["seed"] == 777
