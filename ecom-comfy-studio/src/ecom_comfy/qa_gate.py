@@ -7,7 +7,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from PIL import Image, ImageSequence
+from PIL import Image
 from pydantic import BaseModel, Field, model_validator
 
 from ecom_comfy.models import QADecision, QAMetrics, QAReport
@@ -75,10 +75,11 @@ def load_rgb_frame(asset_path: Path) -> np.ndarray:
 
     with Image.open(asset_path) as img:
         if suffix in ANIMATED_IMAGE_EXTENSIONS and getattr(img, "is_animated", False):
-            frames = [frame.copy().convert("RGB") for frame in ImageSequence.Iterator(img)]
-            if not frames:
+            frame_count = int(getattr(img, "n_frames", 1))
+            if frame_count < 1:
                 raise ValueError(f"No frames found in animated asset: {asset_path}")
-            return np.asarray(frames[len(frames) // 2], dtype=np.uint8)
+            img.seek(frame_count // 2)
+            return np.asarray(img.convert("RGB"), dtype=np.uint8)
         return np.asarray(img.convert("RGB"), dtype=np.uint8)
 
 
@@ -97,9 +98,12 @@ def extract_garment_mask(
             raise FileNotFoundError(f"Supplied garment mask not found: {mask_path}")
         try:
             with Image.open(mask_path) as m_img:
-                m_arr = np.asarray(
-                    m_img.convert("L").resize((w, h), Image.Resampling.NEAREST)
-                )
+                if m_img.size != (w, h):
+                    raise ValueError(
+                        f"Supplied garment mask dimensions {m_img.size} do not match "
+                        f"reference image dimensions {(w, h)}: {mask_path}"
+                    )
+                m_arr = np.asarray(m_img.convert("L"), dtype=np.uint8)
         except OSError as exc:
             raise ValueError(f"Unable to read supplied garment mask {mask_path}: {exc}") from exc
         mask = m_arr > 127
