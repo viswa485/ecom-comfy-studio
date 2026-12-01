@@ -31,6 +31,7 @@ def _registry(**overrides: object) -> str:
         "granted_at": "2026-01-01T00:00:00Z",
         "expires_at": "2027-01-01T00:00:00Z",
         "evidence_ref": "SYNTHETIC-DEMO-NOT-LEGAL-EVIDENCE",
+        "source": "synthetic-demo-fixture",
     }
     record.update(overrides)
     return json.dumps({"schema_version": "1.0", "records": [record]})
@@ -78,6 +79,13 @@ def test_consent_registry_checks_status_sku_purpose_and_expiry() -> None:
         "campaign_image",
         now=now,
     )[1] == "consent_expired"
+    assert nodes.verify_registry_consent(
+        _registry(source=""),
+        "DEMO-001",
+        "SKU-001",
+        "campaign_image",
+        now=now,
+    )[1] == "consent_source_missing"
 
 
 def test_release_gate_requires_human_approval_even_after_automated_pass() -> None:
