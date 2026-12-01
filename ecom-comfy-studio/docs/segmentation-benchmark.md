@@ -98,9 +98,9 @@ The benchmark reports:
 - **Precision and recall:** foreground false-positive and false-negative behavior.
 - **Boundary F1:** boundary precision/recall with a configurable pixel tolerance (default 2 px).
 - **Inference latency:** wall-clock time for ComfyUI queueing, execution, wait and output download.
-- **Sampled VRAM delta:** difference between the pre-run device baseline and the maximum sampled device use during the run. Sampling is every 250 ms where ComfyUI responds.
+- **Sampled VRAM delta:** difference between the pre-run device baseline and the maximum sampled device use during the run. Sampling is approximately once per second where ComfyUI responds.
 
-VRAM is an approximate system-level observation, not PyTorch allocator peak memory; it can include other workloads and can miss short spikes. Latency includes client/server overhead and should be measured on the same hardware, ComfyUI version, model revisions and settings.
+VRAM is an approximate system-level observation, not PyTorch allocator peak memory; it can include other workloads and can miss short spikes. Latency includes queueing, node/model load and client/server overhead (the workflows request model unload after each run). Compare measurements only on the same hardware, ComfyUI version, model revisions and settings; do not compare this cold-load path with warm-cache throughput.
 
 Ranking is only produced when every selected model completed successfully for every image. Primary ordering is mean IoU, then Dice, boundary F1 and median latency. This is a dataset-specific shortlist, not a universal model leaderboard. Inspect per-image failures and qualitative overlays before selecting a production model.
 
