@@ -94,7 +94,7 @@ docs/                        Architecture and workflow dependency notes
 Requires Python 3.12 or newer. From this directory:
 
 ```bash
-python3.12 -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e ".[dev]"
 ```
@@ -117,6 +117,7 @@ ecom-comfy \
   --workflows-dir workflows \
   --output-dir outputs \
   --mock \
+  --require-consent \
   --consent-registry data/consent_registry.demo.json
 ```
 
