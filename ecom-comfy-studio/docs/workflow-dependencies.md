@@ -18,7 +18,7 @@ The two still-image graphs use `EcomBrandPrompt`; the motion graph uses `EcomCam
 
 | Pack | Use | Validation note |
 | --- | --- | --- |
-| [ComfyUI-RMBG](https://github.com/1038lab/ComfyUI-RMBG) | Three new segmentation benchmark workflows | Upstream node classes checked against commit `f871167b325835b627e233d5792c93f3cfb79b18`: `BiRefNetRMBG`, `ClothesSegment`, `FashionSegmentClothing`. Install the pack separately; do not copy it into this repository. Integration license is GPL-3.0; check each checkpoint's own terms. |
+| [ComfyUI-RMBG](https://github.com/1038lab/ComfyUI-RMBG) | Campaign relocation plus three segmentation benchmark workflows | Upstream node classes checked against commit `f871167b325835b627e233d5792c93f3cfb79b18`: `BiRefNetRMBG`, `ClothesSegment`, `FashionSegmentClothing`. Install the pack separately; do not copy it into this repository. Integration license is GPL-3.0; check each checkpoint's own terms. |
 
 
 | Referenced class type | Workflow | Candidate pack / note |
@@ -40,7 +40,8 @@ Other graph classes are expected to come from ComfyUI core. Verify the exact nod
 | `controlnet-openpose-sdxl-1.0.safetensors` | Avatar lookbook | SDXL OpenPose ControlNet |
 | `ip-adapter-plus_sdxl_vit-h.safetensors` | Avatar lookbook | SDXL IP-Adapter Plus |
 | `4x-UltraSharp.pth` | Campaign and avatar | Upscale model |
-| `1038lab/BiRefNet` (`BiRefNet-general`) | Campaign relocation + benchmark | BiRefNet model repository used by the upstream `BiRefNetRMBG` adapter |\n| `1038lab/segformer_clothes` | Segmentation benchmark | SegFormer clothing parser loaded by `ClothesSegment` |\n| `1038lab/segformer_fashion` | Segmentation benchmark | SegFormer fashion parser loaded by `FashionSegmentClothing` |
+| `1038lab/BiRefNet` (`BiRefNet-general`) | Campaign relocation + benchmark | BiRefNet model repository used by the upstream `BiRefNetRMBG` adapter |
+| `1038lab/segformer_clothes` | Segmentation benchmark | SegFormer clothing parser loaded by `ClothesSegment` |\n| `1038lab/segformer_fashion` | Segmentation benchmark | SegFormer fashion parser loaded by `FashionSegmentClothing` |
 
 These weights are not bundled. Place each file in the folder expected by its node pack, verify its source/license and record its SHA-256 hash in the deployment model manifest.
 
