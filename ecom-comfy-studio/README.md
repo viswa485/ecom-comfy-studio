@@ -39,10 +39,10 @@ See [the architecture notes](docs/architecture.md) for failure behavior and trus
 
 ### Python client and batch orchestration
 
-- Async ComfyUI REST and WebSocket execution client with progress handling and timeouts. Safe/idempotent HTTP operations are retried; generation submission is not automatically retried, to avoid duplicate jobs after an ambiguous network failure.
+- Async ComfyUI REST and WebSocket execution client with per-execution client IDs, unique uploaded input names, history-based completion recovery, progress handling and timeouts. Safe/idempotent HTTP operations are retried; generation submission is not automatically retried, to avoid duplicate jobs after an ambiguous network failure.
 - Retry handling for safe/idempotent transient HTTP operations; generation submission is not automatically retried after ambiguous failures, to avoid duplicate prompt jobs.
 - Parameterized workflow templates, repeatable seeds and filename prefixes.
-- Bounded SKU × workflow concurrency, per-job error isolation and configurable QA retries.
+- Fixed-size SKU × workflow worker pool, per-job error isolation and configurable QA retries.
 - Deterministic `--mock` mode for offline execution without ComfyUI or a GPU.
 - Per-job and aggregate duration/throughput fields in the batch summary.
 
@@ -78,7 +78,7 @@ The QA report includes:
 - Laplacian-variance sharpness ratio.
 - Garment-mask coverage as a basic segmentation reliability indicator.
 
-Verdicts are `PASS`, `RETRY` or `HUMAN_REVIEW`. The classifier can escalate weak mask/sharpness evidence to human review. These are heuristic image-comparison metrics, not a trained garment-identity model.
+Verdicts are `PASS`, `RETRY` or `HUMAN_REVIEW`. Only campaign relocation with a supplied, validated garment mask is eligible for an automated pixel-metric verdict. A heuristic fallback mask can never authorize PASS, and avatar/motion workflows stay in HUMAN_REVIEW until workflow-specific semantic/temporal validators are implemented. The motion QA path currently samples one representative frame. These are heuristic image-comparison metrics, not a trained garment-identity model.
 
 ### Fashion segmentation benchmark
 
@@ -92,7 +92,7 @@ Read [the benchmark guide](docs/segmentation-benchmark.md) before running compar
 
 When `--require-consent` is enabled, the runner fails before generation unless each SKU/workflow pair has a valid registry record scoped by consent ID, SKU, purpose, status and timezone-aware validity window.
 
-Each asset gets a QA JSON report and provenance JSON manifest, including SHA-256 hashes for the source, output, workflow and supplied registry snapshot. The included `data/consent_registry.demo.json` is synthetic fixture data only; it is not legal evidence.
+Each asset gets a QA JSON report and provenance JSON manifest, including SHA-256 hashes for the source, output, workflow and supplied registry snapshot, plus the exact patched workflow snapshot and the ComfyUI version reported by the server. The included `data/consent_registry.demo.json` is synthetic fixture data only; it is not legal evidence.
 
 ### Human release gate
 
@@ -156,9 +156,10 @@ outputs/
 
 ## Limitations and next work
 
-- Calibrate QA thresholds on a labelled garment-fidelity benchmark.
-- Add semantic garment-region and attribute evaluation.
-- Add temporal consistency metrics for motion/video.
+- Build and hold out a labelled garment-fidelity benchmark before enabling wider automatic QA.
+- Add semantic garment-region and attribute evaluation for avatar composition.
+- Add temporal consistency metrics for motion/video; until then those workflows stay in HUMAN_REVIEW.
+- Add a deployment lockfile containing immutable ComfyUI/node-pack revisions and model-weight hashes.
 - Move release approval into an authenticated review service with immutable audit events.
 - Measure GPU utilization, queue latency, workflow runtimes and retry rates on pinned hardware.
 - Pin ComfyUI and third-party node packs by immutable commit before deployment.
