@@ -16,12 +16,9 @@ from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn
 from rich.table import Table
 
 from ecom_comfy.comfy_client import ComfyClient, load_workflow
+from ecom_comfy.consent import verify_consent, workflow_consent_purpose
 from ecom_comfy.models import CatalogItem, LightingPresetName, QADecision
-from ecom_comfy.provenance import (
-    build_provenance_manifest,
-    is_consent_verified,
-    write_provenance_manifest,
-)
+from ecom_comfy.provenance import build_provenance_manifest, write_provenance_manifest
 from ecom_comfy.qa_gate import QAThresholds, evaluate_asset, write_qa_report
 
 logger = logging.getLogger(__name__)
@@ -154,6 +151,7 @@ def validate_batch_inputs(
     workflows_dir: Path,
     selected_workflows: list[str] | None = None,
     require_consent: bool = False,
+    consent_registry_path: Path | None = None,
 ) -> tuple[list[CatalogItem], list[Path]]:
     """Validate CSV rows, studio image paths, workflow JSONs, and consent policy."""
     catalog_items = load_catalog_csv(csv_path)
@@ -173,12 +171,25 @@ def validate_batch_inputs(
         load_workflow(wf_path)
 
     if require_consent:
-        unverified = [
-            item.sku_id for item in catalog_items if not is_consent_verified(item.model_consent_id)
-        ]
+        if consent_registry_path is None:
+            raise ValueError(
+                "--require-consent needs --consent-registry; an ID string alone is not proof of consent"
+            )
+        unverified: list[str] = []
+        for item in catalog_items:
+            for wf_path in workflow_paths:
+                purpose = workflow_consent_purpose(wf_path.stem)
+                result = verify_consent(
+                    item.model_consent_id,
+                    registry_path=consent_registry_path,
+                    sku_id=item.sku_id,
+                    purpose=purpose,
+                )
+                if not result.verified:
+                    unverified.append(f"{item.sku_id}/{wf_path.stem} ({result.reason})")
         if unverified:
             raise ValueError(
-                f"Missing verified model_consent_id for SKU(s): {', '.join(unverified)}"
+                "Consent verification failed for: " + "; ".join(unverified)
             )
 
     return catalog_items, workflow_paths
@@ -197,6 +208,7 @@ async def run_batch_async(
     concurrency: int = 4,
     max_retries: int = 1,
     require_consent: bool = False,
+    consent_registry_path: Path | None = None,
     thresholds: QAThresholds | None = None,
     show_progress: bool = False,
 ) -> BatchRunSummary:
@@ -206,6 +218,7 @@ async def run_batch_async(
         workflows_dir=workflows_dir,
         selected_workflows=selected_workflows,
         require_consent=require_consent,
+        consent_registry_path=consent_registry_path,
     )
     qa_cfg = thresholds or QAThresholds()
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -298,6 +311,8 @@ async def run_batch_async(
                                 execution_result=final_exec,
                                 output_asset_path=asset_path,
                                 qa_report=qa_report,
+                                consent_registry_path=consent_registry_path,
+                                consent_purpose=workflow_consent_purpose(wf_path.stem),
                             )
                             prov_path = write_provenance_manifest(
                                 manifest,
@@ -456,9 +471,16 @@ def run(
         bool,
         typer.Option(
             "--require-consent",
-            help="Abort if any catalog row lacks a verified model_consent_id.",
+            help="Abort unless each SKU/workflow has a valid registry-backed consent record.",
         ),
     ] = False,
+    consent_registry_path: Annotated[
+        Path | None,
+        typer.Option(
+            "--consent-registry",
+            help="JSON consent registry. Required with --require-consent; no ID-only fallback exists.",
+        ),
+    ] = None,
     ssim_pass_min: Annotated[
         float,
         typer.Option("--ssim-pass-min", help="Minimum masked garment SSIM for PASS."),
@@ -484,6 +506,7 @@ def run(
             workflows_dir=workflows_dir,
             selected_workflows=workflow,
             require_consent=require_consent,
+            consent_registry_path=consent_registry_path,
         )
         console.print(
             f"[green]Dry-run OK:[/green] {len(items)} SKU(s), "
@@ -508,6 +531,7 @@ def run(
             concurrency=concurrency,
             max_retries=max_retries,
             require_consent=require_consent,
+            consent_registry_path=consent_registry_path,
             thresholds=thresholds,
             show_progress=True,
         )
