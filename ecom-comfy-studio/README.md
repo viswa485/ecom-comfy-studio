@@ -28,7 +28,7 @@ A Python orchestration layer and ComfyUI workflow suite for repeatable fashion e
 | --- | --- | --- |
 | `01_campaign_relocation.json` | Relocate a studio product image into an editorial campaign scene | Segmentation, lighting, Canny/ControlNet, inpainting and upscale |
 | `02_digital_avatar_lookbook.json` | Build a lookbook composition around a separately supplied avatar plate | SDXL IP-Adapter Plus, OpenPose ControlNet and separately prepared alpha masks |
-| `03_motion_from_stills.json` | Create restrained product-page motion from a hero still | AnimateDiff, depth conditioning, frame interpolation and video export |
+| `03_motion_from_stills.json` | Create a deterministic product-page motion clip from a hero still | `EcomCameraMotion` generates 48 pan/zoom frames; Video Helper Suite exports an MP4 |
 
 Each workflow now uses the repository's `EcomBrandPrompt` custom node to apply a brand profile and dynamic campaign brief before positive-prompt encoding. Exact third-party node and model dependencies are listed in [workflow-dependencies.md](docs/workflow-dependencies.md).
 
@@ -134,7 +134,7 @@ ruff check src tests
 
 1. Install ComfyUI and the exact third-party node packs in [workflow-dependencies.md](docs/workflow-dependencies.md).
 2. Install this project's custom node package into `ComfyUI/custom_nodes/ecom_studio_nodes`.
-3. Install compatible checkpoints, ControlNet weights, IP-Adapter Plus weights, upscaler, AnimateDiff motion module and VFI models. For the avatar lookbook, also upload the approved avatar plate and two prepared mask files listed in [workflow-dependencies.md](docs/workflow-dependencies.md).
+3. Install BiRefNet-Hugo and ControlNet auxiliary nodes, IP-Adapter Plus for the lookbook, Video Helper Suite for MP4 export, and compatible checkpoint/ControlNet/upscaler weights. For the avatar lookbook, also upload the approved avatar plate and two prepared mask files listed in [workflow-dependencies.md](docs/workflow-dependencies.md).
 4. Restart ComfyUI and open each workflow in the UI. Resolve any node-name/version mismatch and validate it manually.
 5. Run the batch command with `--comfy-url` and an approved consent registry.
 
