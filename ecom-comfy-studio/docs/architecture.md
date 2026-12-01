@@ -5,8 +5,8 @@
 1. **Preflight:** the Typer CLI parses the catalog, resolves image paths, loads API-format workflows and checks their node-link references.
 2. **Consent (optional fail-fast):** when `--require-consent` is used, every catalog/workflow pair is checked against the supplied registry before any generation starts. The purpose is derived from the workflow name.
 3. **Execution:** a bounded async worker set uploads source images, patches dynamic values and submits prompt graphs to ComfyUI. The client tracks WebSocket progress, checks execution history and downloads generated assets.
-4. **QA:** Python evaluates still images or a representative frame from animated/video output. A `RETRY` verdict can trigger a new seed, up to the configured retry count. A `HUMAN_REVIEW` verdict is not auto-retried.
-5. **Evidence:** each output gets a QA JSON report and a provenance JSON manifest containing source/output/workflow hashes and the exact consent-registry snapshot hash (when supplied).
+4. **QA:** campaign relocation can use pixel-space metrics only when a validated external garment mask is supplied. The heuristic fallback is diagnostic and forces human review. Avatar and motion workflows always require human review until dedicated semantic and temporal validators exist; the motion evaluator currently samples only a representative frame.
+5. **Evidence:** each output gets a QA JSON report and a provenance JSON manifest containing source/output/workflow hashes, the exact patched workflow snapshot, the ComfyUI version and the consent-registry snapshot hash (when supplied). Model-weight hashes and custom-node revisions still need to be recorded by a deployment-specific lockfile.
 6. **Release:** a QA PASS remains awaiting human approval. The repository does not publish to a CDN.
 
 ## Trust boundaries
@@ -24,11 +24,12 @@
 | Consent record missing/expired/revoked/out of scope | Block before generation when `--require-consent` is enabled |
 | Consent registry not supplied | Verification is false; fail-fast mode rejects the batch |
 | ComfyUI transient server/transport issue | Safe/idempotent requests retry within the configured limit. Generation submission is not automatically retried because the server may have accepted a prompt before a response was lost; an operator should inspect the prompt/history before resubmitting. |
-| QA says RETRY | Batch runner may re-run with a different seed |
+| QA says RETRY | Batch runner may re-run with a different seed; only eligible campaign-workflow policies should produce RETRY |
 | QA says HUMAN_REVIEW | Keep the result in review status; do not treat as release eligible |
+| Heuristic mask or unsupported workflow QA | Force HUMAN_REVIEW; diagnostic pixel metrics cannot authorize an automated verdict |
 | QA PASS but no human approval | Release gate remains blocked |
 | Malformed workflow or unresolved node link | Preflight rejects the workflow before generation |
 
 ## Monitoring model
 
-The batch summary captures job totals, assets, failures, QA decision counts and per-asset retry attempts. The next production increment should add measured per-workflow wall time, queue wait time, GPU memory/utilization, throughput under representative concurrency and alerting. Those measurements must come from the target ComfyUI host; this repository does not fabricate benchmark numbers.
+The batch summary captures job totals, assets, failures, QA decision counts and per-asset retry attempts. A fixed-size worker pool bounds task creation for large catalogs. The client uses a unique ComfyUI client identity and upload filename per live execution, checks history for fast completions, and attempts history recovery after WebSocket disconnects. The next production increment should add measured per-workflow wall time, queue wait time, GPU memory/utilization, throughput under representative concurrency and alerting. Those measurements must come from the target ComfyUI host; this repository does not fabricate benchmark numbers.
