@@ -44,7 +44,7 @@ def is_consent_verified(
 class ProvenanceManifest(BaseModel):
     """Audit manifest; a verified flag is meaningful only relative to the registry snapshot hash."""
 
-    schema_version: str = "1.1.0"
+    schema_version: str = "1.2.0"
     asset_id: str
     sku_id: str
     product_category: str
@@ -105,7 +105,10 @@ def build_provenance_manifest(
     if segmentation_mask_path is not None and not segmentation_model:
         raise ValueError("segmentation_model is required when a segmentation mask is supplied")
     asset_id = hashlib.sha256(
-        f"{catalog_item.sku_id}:{execution_result.workflow_name}:{output_hash}".encode()
+        (
+            f"{catalog_item.sku_id}:{execution_result.workflow_name}:{output_hash}:"
+            f"{segmentation_model or ''}:{mask_hash or ''}"
+        ).encode()
     ).hexdigest()[:24]
     consent = verify_consent(
         catalog_item.model_consent_id,
