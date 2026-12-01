@@ -327,21 +327,33 @@ class ComfyClient:
             return
         await self._request_with_retry("POST", "/interrupt")
 
-    def _ws_url(self) -> str:
+    def _ws_url(self, client_id: str | None = None) -> str:
+        """Build a WebSocket URL for one execution-specific ComfyUI client identity."""
         parsed = urlparse(self.base_url)
         ws_scheme = "wss" if parsed.scheme == "https" else "ws"
-        return f"{ws_scheme}://{parsed.netloc}/ws?clientId={self.client_id}"
+        session_id = client_id or self.client_id
+        return f"{ws_scheme}://{parsed.netloc}/ws?clientId={session_id}"
 
-    async def upload_image(self, image_path: Path, *, overwrite: bool = True) -> str:
-        """Upload an input studio image to ComfyUI's ``/upload/image`` endpoint."""
-        if not image_path.exists():
+    async def upload_image(
+        self,
+        image_path: Path,
+        *,
+        remote_name: str | None = None,
+        overwrite: bool = False,
+    ) -> str:
+        """Upload an image under an execution-unique remote name by default."""
+        if not image_path.is_file():
             raise FileNotFoundError(f"Input studio image not found: {image_path}")
 
-        if self.mock:
-            return image_path.name
+        upload_name = remote_name or image_path.name
+        if Path(upload_name).name != upload_name or upload_name in {"", ".", ".."}:
+            raise ComfyClientError(f"Unsafe ComfyUI input filename: {upload_name!r}")
 
-        content_type = mimetypes.guess_type(image_path.name)[0] or "application/octet-stream"
-        files = {"image": (image_path.name, image_path.read_bytes(), content_type)}
+        if self.mock:
+            return upload_name
+
+        content_type = mimetypes.guess_type(upload_name)[0] or "application/octet-stream"
+        files = {"image": (upload_name, image_path.read_bytes(), content_type)}
         data = {"overwrite": "true" if overwrite else "false"}
         resp = await self._request_with_retry(
             "POST",
@@ -352,37 +364,80 @@ class ComfyClient:
         )
         payload = resp.json()
 
-        name = payload.get("name", image_path.name)
+        name = payload.get("name", upload_name)
         subfolder = payload.get("subfolder", "")
         return f"{subfolder}/{name}" if subfolder else str(name)
 
-    async def queue_prompt(self, workflow: dict[str, Any]) -> str:
-        """Submit a patched API workflow to ``POST /prompt`` and return its ``prompt_id``."""
+    async def queue_prompt(
+        self,
+        workflow: dict[str, Any],
+        *,
+        client_id: str | None = None,
+    ) -> str:
+        """Submit a workflow, scoped to the WebSocket identity for this execution."""
         resp = await self._request_with_retry(
             "POST",
             "/prompt",
-            json={"prompt": workflow, "client_id": self.client_id},
+            json={"prompt": workflow, "client_id": client_id or self.client_id},
         )
         payload = resp.json()
         if "prompt_id" not in payload:
             raise ComfyClientError(f"ComfyUI /prompt response missing prompt_id: {payload}")
         return str(payload["prompt_id"])
 
+    async def _history_completed(self, prompt_id: str) -> bool:
+        """Return whether ComfyUI history confirms a prompt has finished."""
+        try:
+            resp = await self._request_with_retry("GET", f"/history/{prompt_id}")
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                return False
+            raise
+        history = resp.json()
+        entry = history.get(prompt_id)
+        if not isinstance(entry, dict):
+            return False
+        status = entry.get("status") or {}
+        status_str = str(status.get("status_str", "")).lower()
+        if status_str == "error":
+            raise ComfyExecutionError(
+                f"ComfyUI execution failed for prompt_id '{prompt_id}' (history status=error)"
+            )
+        return bool(status.get("completed")) or status_str in {"success", "completed"}
+
+    async def _wait_for_history_completion(
+        self,
+        prompt_id: str,
+        *,
+        grace_seconds: float = 5.0,
+    ) -> bool:
+        """Briefly poll history when the WebSocket closes or loses its completion event."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + max(0.0, grace_seconds)
+        while True:
+            if await self._history_completed(prompt_id):
+                return True
+            if loop.time() >= deadline:
+                return False
+            await asyncio.sleep(0.25)
+
     async def wait_for_completion(
         self,
         prompt_id: str,
         *,
         on_progress: Callable[[int, int], None] | None = None,
+        client_id: str | None = None,
     ) -> None:
-        """Listen on the ComfyUI WebSocket until ``prompt_id`` finishes, errors, or times out."""
-        ws_url = self._ws_url()
-        completed = False
+        """Listen for execution events, checking history to cover fast jobs and WS disconnects."""
+        ws_url = self._ws_url(client_id)
         try:
             async with asyncio.timeout(self.timeout):
                 async with websockets.connect(ws_url, open_timeout=self.timeout) as ws:
+                    # The prompt may have completed between queue submission and WS setup.
+                    if await self._history_completed(prompt_id):
+                        return
                     async for raw_msg in ws:
                         if isinstance(raw_msg, bytes):
-                            # Binary preview frames emitted during sampling
                             continue
                         event = json.loads(raw_msg)
                         msg_type = event.get("type")
@@ -409,13 +464,22 @@ class ComfyClient:
                             and data.get("prompt_id") == prompt_id
                             and data.get("node") is None
                         ):
-                            completed = True
                             return
-            if not completed:
-                raise ComfyClientError(
-                    f"ComfyUI WebSocket closed before prompt_id '{prompt_id}' completed"
-                )
+
+                    if await self._wait_for_history_completion(prompt_id):
+                        return
+                    raise ComfyClientError(
+                        f"ComfyUI WebSocket closed before prompt_id '{prompt_id}' completed"
+                    )
+        except websockets.ConnectionClosed as exc:
+            if await self._wait_for_history_completion(prompt_id):
+                return
+            raise ComfyClientError(
+                f"ComfyUI WebSocket disconnected before prompt_id '{prompt_id}' completed"
+            ) from exc
         except TimeoutError as exc:
+            if await self._history_completed(prompt_id):
+                return
             raise ComfyTimeoutError(
                 f"ComfyUI execution for prompt_id '{prompt_id}' timed out after {self.timeout}s"
             ) from exc
@@ -488,7 +552,17 @@ class ComfyClient:
         workflow_name = workflow_path.stem
         prefix = filename_prefix or f"{input_image_path.stem}_{workflow_name}"
 
-        uploaded_name = await self.upload_image(input_image_path)
+        # ComfyUI stores uploaded files in a shared input namespace. Unique names prevent
+        # concurrent SKUs with identical basenames from overwriting one another.
+        if self.mock:
+            uploaded_name = await self.upload_image(input_image_path)
+        else:
+            remote_name = f"ecom_{uuid.uuid4().hex}_{input_image_path.name}"
+            uploaded_name = await self.upload_image(
+                input_image_path,
+                remote_name=remote_name,
+                overwrite=False,
+            )
         patched = patch_workflow(
             template,
             input_image_name=uploaded_name,
@@ -512,8 +586,15 @@ class ComfyClient:
                 filename_prefix=prefix,
             )
         else:
-            prompt_id = await self.queue_prompt(patched)
-            await self.wait_for_completion(prompt_id, on_progress=on_progress)
+            # ComfyUI replaces an existing WebSocket registered with the same clientId.
+            # Each workflow execution therefore gets a distinct identity.
+            execution_client_id = uuid.uuid4().hex
+            prompt_id = await self.queue_prompt(patched, client_id=execution_client_id)
+            await self.wait_for_completion(
+                prompt_id,
+                on_progress=on_progress,
+                client_id=execution_client_id,
+            )
             history_entry = await self.get_history(prompt_id)
             output_files = await self.download_outputs(history_entry, output_dir)
 
