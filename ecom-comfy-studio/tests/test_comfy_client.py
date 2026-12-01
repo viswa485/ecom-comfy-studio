@@ -389,6 +389,37 @@ async def test_avatar_workflow_preserves_static_avatar_and_mask_inputs(
 
 
 @pytest.mark.asyncio
+async def test_auxiliary_inputs_are_uploaded_and_patched(
+    workflows_dir: Path,
+    sample_studio_image: Path,
+    tmp_path: Path,
+) -> None:
+    auxiliary_root = tmp_path / "workflow-inputs"
+    avatar_dir = auxiliary_root / "SKU-AVATAR" / "02_digital_avatar_lookbook"
+    avatar_dir.mkdir(parents=True)
+    avatar_image = avatar_dir / "consented_avatar_base.png"
+    tryon_mask = avatar_dir / "avatar_tryon_mask.png"
+    avatar_image.write_bytes(sample_studio_image.read_bytes())
+    tryon_mask.write_bytes(sample_studio_image.read_bytes())
+
+    async with ComfyClient(mock=True) as client:
+        result = await client.execute_workflow(
+            workflows_dir / "02_digital_avatar_lookbook.json",
+            input_image_path=sample_studio_image,
+            prompt="studio lookbook",
+            seed=123,
+            output_dir=tmp_path / "avatar-with-inputs",
+            auxiliary_inputs={
+                "consented_avatar_base.png": avatar_image,
+                "avatar_tryon_mask.png": tryon_mask,
+            },
+        )
+
+    assert result.patched_workflow["3"]["inputs"]["image"] == "consented_avatar_base.png"
+    assert result.patched_workflow["5"]["inputs"]["image"] == "avatar_tryon_mask.png"
+
+
+@pytest.mark.asyncio
 async def test_download_outputs_rejects_path_traversal(tmp_path: Path) -> None:
     from ecom_comfy.comfy_client import ComfyClient, ComfyClientError
 
