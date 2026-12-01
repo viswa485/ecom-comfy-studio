@@ -981,7 +981,7 @@ def benchmark_segmentation(
         console.print(
             f"{result.get('rank')}. {result['display_name']}: "
             f"IoU={result['mean_iou']:.4f}, Dice={result['mean_dice']:.4f}, "
-            f"p50={result['median_inference_seconds']}s"
+            f"p50={result['median_end_to_end_seconds']}s"
         )
 
 
