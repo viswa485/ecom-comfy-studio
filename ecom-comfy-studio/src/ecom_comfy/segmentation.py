@@ -326,12 +326,16 @@ async def run_live_segmentation_benchmark(
     )
     if not image_paths:
         raise ValueError(f"No supported input images found in {images_dir}")
-    stems = [path.stem for path in image_paths]
-    duplicate_stems = sorted({stem for stem in stems if stems.count(stem) > 1})
+    seen_stems: set[str] = set()
+    duplicate_stems: set[str] = set()
+    for image_path in image_paths:
+        if image_path.stem in seen_stems:
+            duplicate_stems.add(image_path.stem)
+        seen_stems.add(image_path.stem)
     if duplicate_stems:
         raise ValueError(
             "Input image stems must be unique for output naming; duplicates: "
-            + ", ".join(duplicate_stems)
+            + ", ".join(sorted(duplicate_stems))
         )
 
     samples: list[tuple[Path, Path]] = []
