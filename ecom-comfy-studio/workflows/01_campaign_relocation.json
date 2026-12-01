@@ -20,16 +20,21 @@
     }
   },
   "3": {
-    "class_type": "BiRefNet_Hugo",
+    "class_type": "BiRefNetRMBG",
     "inputs": {
       "image": [
         "2",
         0
       ],
-      "model": "ZhengPeng7/BiRefNet",
-      "load_local_model": false,
-      "background_color_name": "transparency",
-      "device": "auto"
+      "model": "BiRefNet-general",
+      "sensitivity": 1,
+      "mask_blur": 0,
+      "mask_offset": 0,
+      "invert_output": false,
+      "refine_foreground": false,
+      "unload_model": true,
+      "background": "Alpha",
+      "background_color": "#222222"
     },
     "_meta": {
       "title": "Stage 1: BiRefNet Foreground Segmentation"
