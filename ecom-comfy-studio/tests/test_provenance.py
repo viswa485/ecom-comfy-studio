@@ -1,0 +1,82 @@
+"""Tests for compliance provenance manifest generation."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from ecom_comfy.comfy_client import ComfyClient
+from ecom_comfy.models import CatalogItem, LightingPresetName
+from ecom_comfy.provenance import (
+    build_provenance_manifest,
+    is_consent_verified,
+    write_provenance_manifest,
+)
+from ecom_comfy.qa_gate import evaluate_asset
+
+
+@pytest.mark.asyncio
+async def test_provenance_manifest_fields_and_consent_validation(
+    workflows_dir: Path,
+    sample_studio_image: Path,
+    tmp_path: Path,
+) -> None:
+    wf_path = workflows_dir / "02_digital_avatar_lookbook.json"
+    async with ComfyClient(mock=True) as client:
+        exec_res = await client.execute_workflow(
+            wf_path,
+            input_image_path=sample_studio_image,
+            prompt="editorial lookbook",
+            seed=99,
+            lighting_preset=LightingPresetName.EDITORIAL_CHIAROSCURO,
+            output_dir=tmp_path / "out",
+            filename_prefix="SKU-AVATAR-01",
+        )
+
+    asset_path = exec_res.output_files[0]
+    qa_report = evaluate_asset(
+        sku_id="SKU-AVATAR-01",
+        workflow_name=wf_path.stem,
+        reference_image_path=sample_studio_image,
+        generated_asset_path=asset_path,
+    )
+    item = CatalogItem(
+        sku_id="SKU-AVATAR-01",
+        product_category="dresses",
+        studio_image_path=sample_studio_image,
+        campaign_brief="editorial lookbook",
+        model_consent_id="CONSENT-2026-888",
+    )
+
+    fixed_ts = datetime(2026, 12, 1, 10, 30, 0, tzinfo=UTC)
+    manifest = build_provenance_manifest(
+        catalog_item=item,
+        workflow_path=wf_path,
+        execution_result=exec_res,
+        output_asset_path=asset_path,
+        qa_report=qa_report,
+        timestamp=fixed_ts,
+    )
+    out_json = write_provenance_manifest(manifest, tmp_path / "manifest.provenance.json")
+    payload = json.loads(out_json.read_text(encoding="utf-8"))
+
+    assert payload["sku_id"] == "SKU-AVATAR-01"
+    assert payload["workflow_hash"] == exec_res.workflow_hash
+    assert len(payload["workflow_hash"]) == 64
+    assert payload["model_consent_id"] == "CONSENT-2026-888"
+    assert payload["consent_verified"] is True
+    assert payload["seed"] == 99
+    assert payload["timestamp"] == "2026-12-01T10:30:00+00:00"
+    assert payload["qa_metrics"]["decision"] == qa_report.decision.value
+    assert len(payload["source_image_sha256"]) == 64
+    assert len(payload["output_asset_sha256"]) == 64
+
+
+def test_consent_id_validation() -> None:
+    assert is_consent_verified("CONSENT-AVATAR-2026-014") is True
+    assert is_consent_verified("") is False
+    assert is_consent_verified("NONE") is False
+    assert is_consent_verified("missing") is False

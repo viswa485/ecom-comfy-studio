@@ -1,0 +1,117 @@
+"""Tests for automated Visual QA gate thresholds and asset evaluation."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from ecom_comfy.models import QADecision, QAMetrics
+from ecom_comfy.qa_gate import (
+    QAThresholds,
+    classify_qa_metrics,
+    evaluate_asset,
+    write_qa_report,
+)
+
+
+def test_qa_gate_pass_on_faithful_output(
+    sample_studio_image: Path,
+    tmp_path: Path,
+) -> None:
+    with Image.open(sample_studio_image) as img:
+        arr = np.asarray(img.convert("RGB"), dtype=np.int16)
+
+    # Shift outer backdrop slightly while keeping central garment faithful
+    h, w, _ = arr.shape
+    out = arr.copy()
+    out[:60, :] = np.clip(out[:60, :] - 25, 0, 255)
+    gen_path = tmp_path / "faithful_gen.png"
+    Image.fromarray(out.astype(np.uint8), mode="RGB").save(gen_path, format="PNG")
+
+    report = evaluate_asset(
+        sku_id="SKU-TEST-01",
+        workflow_name="01_campaign_relocation",
+        reference_image_path=sample_studio_image,
+        generated_asset_path=gen_path,
+    )
+    assert report.decision == QADecision.PASS
+    assert report.metrics.ssim_garment >= 0.85
+    assert report.metrics.color_histogram_delta <= 0.15
+    assert report.metrics.resolution_ok is True
+    assert report.metrics.aspect_ratio_ok is True
+
+    report_path = write_qa_report(report, tmp_path / "qa.json")
+    loaded = json.loads(report_path.read_text(encoding="utf-8"))
+    assert loaded["decision"] == "PASS"
+
+
+def test_qa_gate_retry_on_low_resolution_or_moderate_ssim_drop(
+    sample_studio_image: Path,
+    tmp_path: Path,
+) -> None:
+    # Low-resolution image preserving aspect ratio (320x400 < 512x512)
+    with Image.open(sample_studio_image) as img:
+        low_res = img.resize((320, 400), Image.Resampling.BILINEAR)
+        low_res_path = tmp_path / "low_res.png"
+        low_res.save(low_res_path, format="PNG")
+
+    report = evaluate_asset(
+        sku_id="SKU-TEST-02",
+        workflow_name="01_campaign_relocation",
+        reference_image_path=sample_studio_image,
+        generated_asset_path=low_res_path,
+    )
+    assert report.decision == QADecision.RETRY
+    assert report.metrics.resolution_ok is False
+    assert any("resolution" in r.lower() for r in report.reasons)
+
+    # Direct threshold check for moderate SSIM degradation -> RETRY
+    retry_metrics = QAMetrics(
+        ssim_garment=0.75,
+        color_histogram_delta=0.10,
+        garment_mask_coverage=0.35,
+        output_width=640,
+        output_height=800,
+        reference_width=640,
+        reference_height=800,
+        aspect_ratio_delta=0.0,
+        resolution_ok=True,
+        aspect_ratio_ok=True,
+    )
+    decision, _ = classify_qa_metrics(retry_metrics, QAThresholds())
+    assert decision == QADecision.RETRY
+
+
+def test_qa_gate_human_review_on_severe_color_or_structure_drift(
+    sample_studio_image: Path,
+    tmp_path: Path,
+) -> None:
+    with Image.open(sample_studio_image) as img:
+        arr = np.asarray(img.convert("RGB"), dtype=np.uint8)
+
+    # Swap RGB channels (red garment -> cyan/blue) + invert structure
+    corrupted = 255 - arr[:, :, ::-1]
+    corrupted_path = tmp_path / "corrupted_gen.png"
+    Image.fromarray(corrupted, mode="RGB").save(corrupted_path, format="PNG")
+
+    report = evaluate_asset(
+        sku_id="SKU-TEST-03",
+        workflow_name="02_digital_avatar_lookbook",
+        reference_image_path=sample_studio_image,
+        generated_asset_path=corrupted_path,
+    )
+    assert report.decision == QADecision.HUMAN_REVIEW
+    assert report.metrics.ssim_garment < 0.65 or report.metrics.color_histogram_delta > 0.30
+
+
+def test_qa_thresholds_rejects_inverted_bounds() -> None:
+    import pytest
+
+    with pytest.raises(ValueError, match="ssim_retry_min"):
+        QAThresholds(ssim_pass_min=0.70, ssim_retry_min=0.80)
+
+    with pytest.raises(ValueError, match="color_delta_pass_max"):
+        QAThresholds(color_delta_pass_max=0.40, color_delta_retry_max=0.20)

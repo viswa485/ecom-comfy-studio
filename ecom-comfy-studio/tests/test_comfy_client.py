@@ -1,0 +1,232 @@
+"""Tests for the async ComfyUI client, workflow patching, and mock mode."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from ecom_comfy.comfy_client import (
+    ComfyClient,
+    compute_workflow_hash,
+    load_workflow,
+    patch_workflow,
+)
+from ecom_comfy.models import LightingPresetName
+
+
+def test_all_workflow_templates_are_valid_dags(workflows_dir: Path) -> None:
+    templates = sorted(workflows_dir.glob("*.json"))
+    assert [t.name for t in templates] == [
+        "01_campaign_relocation.json",
+        "02_digital_avatar_lookbook.json",
+        "03_motion_from_stills.json",
+    ]
+
+    for wf_path in templates:
+        wf = load_workflow(wf_path)
+        node_ids = set(wf.keys())
+        for node_id, node in wf.items():
+            for input_name, val in node["inputs"].items():
+                if isinstance(val, list) and len(val) == 2 and isinstance(val[0], str):
+                    msg = f"{wf_path.name} node {node_id}.{input_name} missing target {val[0]}"
+                    assert val[0] in node_ids, msg
+
+
+def test_patch_workflow_does_not_mutate_template_and_applies_params(
+    workflows_dir: Path,
+) -> None:
+    wf_path = workflows_dir / "01_campaign_relocation.json"
+    template = load_workflow(wf_path)
+    original_hash = compute_workflow_hash(template)
+
+    patched = patch_workflow(
+        template,
+        input_image_name="uploaded_trench.png",
+        prompt="Parisian limestone courtyard",
+        seed=777,
+        lighting_preset=LightingPresetName.GOLDEN_HOUR,
+        filename_prefix="SKU001_campaign",
+    )
+
+    assert compute_workflow_hash(template) == original_hash
+    assert compute_workflow_hash(patched) != original_hash
+    assert patched["2"]["inputs"]["image"] == "uploaded_trench.png"
+    assert "Parisian limestone courtyard" in patched["5"]["inputs"]["text"]
+    assert "3800K golden hour" in patched["5"]["inputs"]["text"]
+    assert patched["7"]["inputs"]["lighting_preset"] == "golden_hour"
+    assert patched["7"]["inputs"]["color_temperature_k"] == 3800
+    assert patched["12"]["inputs"]["seed"] == 777
+    assert patched["17"]["inputs"]["filename_prefix"] == "SKU001_campaign"
+
+
+@pytest.mark.asyncio
+async def test_mock_execution_is_deterministic_for_still_and_motion(
+    workflows_dir: Path,
+    sample_studio_image: Path,
+    tmp_path: Path,
+) -> None:
+    still_wf = workflows_dir / "01_campaign_relocation.json"
+    motion_wf = workflows_dir / "03_motion_from_stills.json"
+
+    async with ComfyClient(mock=True) as client:
+        res_a = await client.execute_workflow(
+            still_wf,
+            input_image_path=sample_studio_image,
+            prompt="minimalist studio backdrop",
+            seed=101,
+            lighting_preset=LightingPresetName.STUDIO_SOFTBOX,
+            output_dir=tmp_path / "run_a",
+            filename_prefix="sku_still",
+        )
+        res_b = await client.execute_workflow(
+            still_wf,
+            input_image_path=sample_studio_image,
+            prompt="minimalist studio backdrop",
+            seed=101,
+            lighting_preset=LightingPresetName.STUDIO_SOFTBOX,
+            output_dir=tmp_path / "run_b",
+            filename_prefix="sku_still",
+        )
+        motion_res = await client.execute_workflow(
+            motion_wf,
+            input_image_path=sample_studio_image,
+            prompt="gentle wind fabric motion",
+            seed=101,
+            lighting_preset=LightingPresetName.OVERCAST_STREET,
+            output_dir=tmp_path / "run_motion",
+            filename_prefix="sku_motion",
+        )
+
+    assert res_a.mock_mode is True
+    assert res_a.prompt_id == res_b.prompt_id
+    assert len(res_a.output_files) == 1
+    assert res_a.output_files[0].suffix == ".png"
+    assert res_a.output_files[0].read_bytes() == res_b.output_files[0].read_bytes()
+
+    assert len(motion_res.output_files) == 1
+    assert motion_res.output_files[0].suffix == ".webp"
+    assert motion_res.output_files[0].exists()
+
+
+@pytest.mark.asyncio
+async def test_live_http_client_retry_upload_queue_history_and_download(
+    sample_studio_image: Path,
+    tmp_path: Path,
+) -> None:
+    import json
+
+    import httpx
+
+    attempts = {"prompt": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/system_stats":
+            return httpx.Response(200, json={"system": {"comfyui_version": "0.3.0"}})
+        if request.url.path == "/upload/image":
+            return httpx.Response(200, json={"name": "uploaded.png", "subfolder": "ecom"})
+        if request.url.path == "/prompt":
+            attempts["prompt"] += 1
+            if attempts["prompt"] == 1:
+                return httpx.Response(503, text="busy")
+            return httpx.Response(200, json={"prompt_id": "live-pid-123"})
+        if request.url.path == "/history/live-pid-123":
+            return httpx.Response(
+                200,
+                json={
+                    "live-pid-123": {
+                        "outputs": {
+                            "17": {
+                                "images": [
+                                    {"filename": "out_00001.png", "subfolder": "", "type": "output"}
+                                ]
+                            }
+                        }
+                    }
+                },
+            )
+        if request.url.path == "/view":
+            return httpx.Response(200, content=b"PNGDATA")
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    async with httpx.AsyncClient(base_url="http://comfy.local", transport=transport) as http:
+        client = ComfyClient(
+            base_url="http://comfy.local",
+            mock=False,
+            max_retries=2,
+            retry_backoff_seconds=0.0,
+            http_client=http,
+        )
+        stats = await client.health_check()
+        assert stats["system"]["comfyui_version"] == "0.3.0"
+
+        uploaded = await client.upload_image(sample_studio_image)
+        assert uploaded == "ecom/uploaded.png"
+
+        pid = await client.queue_prompt({"1": {"class_type": "LoadImage", "inputs": {}}})
+        assert pid == "live-pid-123"
+        assert attempts["prompt"] == 2
+
+        history = await client.get_history(pid)
+        downloaded = await client.download_outputs(history, tmp_path / "dl")
+        assert len(downloaded) == 1
+        assert downloaded[0].read_bytes() == b"PNGDATA"
+        assert json.loads(json.dumps(stats))["system"]["comfyui_version"] == "0.3.0"
+
+
+@pytest.mark.asyncio
+async def test_wait_for_completion_handles_progress_and_execution_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+
+    from ecom_comfy.comfy_client import ComfyExecutionError
+
+    class FakeWS:
+        def __init__(self, messages: list[str | bytes]) -> None:
+            self._messages = iter(messages)
+
+        async def __aenter__(self) -> FakeWS:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        def __aiter__(self) -> FakeWS:
+            return self
+
+        async def __anext__(self) -> str | bytes:
+            try:
+                return next(self._messages)
+            except StopIteration as exc:
+                raise StopAsyncIteration from exc
+
+    progress_events: list[tuple[int, int]] = []
+    ok_msgs: list[str | bytes] = [
+        b"\x00\x01preview",
+        json.dumps({"type": "progress", "data": {"prompt_id": "p1", "value": 5, "max": 10}}),
+        json.dumps({"type": "executing", "data": {"prompt_id": "p1", "node": None}}),
+    ]
+    monkeypatch.setattr(
+        "ecom_comfy.comfy_client.websockets.connect",
+        lambda *args, **kwargs: FakeWS(ok_msgs),
+    )
+    client = ComfyClient(mock=False)
+    await client.wait_for_completion("p1", on_progress=lambda v, m: progress_events.append((v, m)))
+    assert progress_events == [(5, 10)]
+
+    err_msgs: list[str | bytes] = [
+        json.dumps(
+            {
+                "type": "execution_error",
+                "data": {"prompt_id": "p2", "node_id": "12", "exception_message": "OOM"},
+            }
+        )
+    ]
+    monkeypatch.setattr(
+        "ecom_comfy.comfy_client.websockets.connect",
+        lambda *args, **kwargs: FakeWS(err_msgs),
+    )
+    with pytest.raises(ComfyExecutionError, match="OOM"):
+        await client.wait_for_completion("p2")

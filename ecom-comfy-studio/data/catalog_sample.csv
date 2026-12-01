@@ -1,0 +1,4 @@
+sku_id,product_category,studio_image_path,campaign_brief,model_consent_id
+SKU-TRENCH-001,outerwear,data/studio_images/sku_trench_001.png,minimalist Parisian limestone courtyard at morning light,CONSENT-AVATAR-2026-014
+SKU-DRESS-002,dresses,data/studio_images/sku_dress_002.png,warm Mediterranean terracotta terrace at dusk,CONSENT-AVATAR-2026-029
+SKU-JACKET-003,denim,data/studio_images/sku_jacket_003.png,concrete brutalist architectural gallery with soft skylight,CONSENT-AVATAR-2026-041
