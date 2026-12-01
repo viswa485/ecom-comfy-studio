@@ -253,3 +253,32 @@ def test_all_workflows_integrate_the_repository_brand_prompt_node(
         ]
         assert len(positive_prompt_nodes) == 1, workflow_path.name
         assert positive_prompt_nodes[0]["inputs"]["text"] == [brand_id, 0]
+
+
+
+@pytest.mark.asyncio
+async def test_avatar_workflow_preserves_static_avatar_and_mask_inputs(
+    workflows_dir: Path,
+    sample_studio_image: Path,
+    tmp_path: Path,
+) -> None:
+    wf_path = workflows_dir / "02_digital_avatar_lookbook.json"
+    async with ComfyClient(mock=True) as client:
+        result = await client.execute_workflow(
+            wf_path,
+            input_image_path=sample_studio_image,
+            prompt="studio lookbook",
+            seed=123,
+            lighting_preset=LightingPresetName.STUDIO_SOFTBOX,
+            output_dir=tmp_path / "avatar",
+            filename_prefix="SKU-AVATAR",
+        )
+
+    workflow = result.patched_workflow
+    assert workflow["2"]["inputs"]["image"] != "studio_garment.png"
+    assert workflow["3"]["inputs"]["image"] == "consented_avatar_base.png"
+    assert workflow["4"]["inputs"]["image"] == "garment_alpha_mask.png"
+    assert workflow["5"]["inputs"]["image"] == "avatar_tryon_mask.png"
+    assert workflow["9"]["class_type"] == "IPAdapterAdvanced"
+    assert workflow["9"]["inputs"]["ipadapter"] == ["20", 0]
+    assert workflow["9"]["inputs"]["attn_mask"] == ["5", 1]
