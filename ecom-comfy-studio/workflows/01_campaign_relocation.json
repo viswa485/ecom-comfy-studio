@@ -293,7 +293,7 @@
   "18": {
     "inputs": {
       "brand_name": "Ecom Studio Demo",
-      "campaign_brief": "{{CAMPAIGN_BRIEF}}",
+      "campaign_brief": "{{CAMPAIGN_BRIEF}}, {{LIGHTING_PROMPT}}",
       "visual_tone": "premium editorial fashion campaign, photorealistic location photography, refined natural composition",
       "brand_colors": "preserve the exact reference garment hue, saturation and material appearance",
       "hard_constraints": "preserve garment silhouette, cut, seam placement, buttons, zippers, logos and fabric texture; do not invent product details"
