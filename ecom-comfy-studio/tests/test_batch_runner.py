@@ -47,6 +47,8 @@ def test_batch_runner_cli_mock_end_to_end(repo_root: Path, tmp_path: Path) -> No
     assert summary["total_jobs"] == 9
     assert summary["total_assets"] == 9
     assert summary["mock_mode"] is True
+    assert summary["duration_seconds"] >= 0
+    assert summary["jobs_per_minute"] >= 0
     assert summary["counts_by_decision"]["PASS"] == 9
 
     for entry in summary["assets"]:
@@ -54,6 +56,7 @@ def test_batch_runner_cli_mock_end_to_end(repo_root: Path, tmp_path: Path) -> No
         assert Path(entry["qa_report_path"]).exists()
         assert Path(entry["provenance_path"]).exists()
         assert entry["consent_verified"] is True
+        assert entry["duration_seconds"] >= 0
 
 
 def test_batch_runner_require_consent_rejects_missing_consent(
