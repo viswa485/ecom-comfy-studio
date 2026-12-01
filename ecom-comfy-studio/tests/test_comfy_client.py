@@ -188,6 +188,74 @@ async def test_live_http_client_retry_upload_queue_history_and_download(
 
 
 @pytest.mark.asyncio
+async def test_queue_prompt_connects_websocket_before_submitting_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+
+    import httpx
+
+    events: list[str] = []
+    queued: dict[str, object] = {}
+    ws_urls: list[str] = []
+
+    class FakeWS:
+        def __init__(self) -> None:
+            self._messages = iter([
+                json.dumps({
+                    "type": "executing",
+                    "data": {"prompt_id": "ordered-prompt", "node": None},
+                })
+            ])
+
+        async def __aenter__(self) -> FakeWS:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        def __aiter__(self) -> FakeWS:
+            return self
+
+        async def __anext__(self) -> str:
+            try:
+                return next(self._messages)
+            except StopIteration as exc:
+                raise StopAsyncIteration from exc
+
+    def websocket_connect(url: str, **kwargs: object) -> FakeWS:
+        events.append("connect")
+        ws_urls.append(url)
+        return FakeWS()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/prompt":
+            events.append("queue")
+            queued.update(json.loads(request.content))
+            return httpx.Response(200, json={"prompt_id": "ordered-prompt"})
+        return httpx.Response(404)
+
+    monkeypatch.setattr(
+        "ecom_comfy.comfy_client.websockets.connect",
+        websocket_connect,
+    )
+    async with httpx.AsyncClient(
+        base_url="http://comfy.local",
+        transport=httpx.MockTransport(handler),
+    ) as http:
+        client = ComfyClient(base_url="http://comfy.local", http_client=http)
+        prompt_id = await client.queue_prompt_and_wait(
+            {"1": {"class_type": "LoadImage", "inputs": {}}},
+            client_id="execution-session-1",
+        )
+
+    assert prompt_id == "ordered-prompt"
+    assert events == ["connect", "queue"]
+    assert ws_urls[0].endswith("/ws?clientId=execution-session-1")
+    assert queued["client_id"] == "execution-session-1"
+
+
+@pytest.mark.asyncio
 async def test_wait_for_completion_handles_progress_and_execution_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
