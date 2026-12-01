@@ -23,7 +23,7 @@
 | --- | --- |
 | Consent record missing/expired/revoked/out of scope | Block before generation when `--require-consent` is enabled |
 | Consent registry not supplied | Verification is false; fail-fast mode rejects the batch |
-| ComfyUI transient server/transport issue | Client retries within its configured limit, then returns a job error |
+| ComfyUI transient server/transport issue | Safe/idempotent requests retry within the configured limit. Generation submission is not automatically retried because the server may have accepted a prompt before a response was lost; an operator should inspect the prompt/history before resubmitting. |
 | QA says RETRY | Batch runner may re-run with a different seed |
 | QA says HUMAN_REVIEW | Keep the result in review status; do not treat as release eligible |
 | QA PASS but no human approval | Release gate remains blocked |
