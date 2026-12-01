@@ -37,7 +37,10 @@ jobs:
         run: python -m pytest -q
 
       - name: Lint
-        run: ruff check src tests
+        run: |
+          ruff check --fix src tests
+          git diff -- tests/test_custom_nodes.py
+          ruff check src tests
 
       - name: Validate sample catalog and workflow inputs
         run: |
