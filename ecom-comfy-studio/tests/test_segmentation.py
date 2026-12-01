@@ -154,3 +154,25 @@ async def test_benchmark_preflight_rejects_empty_ground_truth_before_server_call
             output_dir=tmp_path / "benchmark",
             model_ids=["birefnet"],
         )
+
+
+@pytest.mark.asyncio
+async def test_benchmark_preflight_rejects_case_insensitive_stem_collisions(
+    sample_studio_image: Path,
+    tmp_path: Path,
+) -> None:
+    images_dir = tmp_path / "images"
+    ground_truth_dir = tmp_path / "ground-truth"
+    images_dir.mkdir()
+    ground_truth_dir.mkdir()
+    (images_dir / "SKU-Case.png").write_bytes(sample_studio_image.read_bytes())
+    (images_dir / "sku-case.jpg").write_bytes(sample_studio_image.read_bytes())
+
+    with pytest.raises(ValueError, match="stems must be unique"):
+        await run_live_segmentation_benchmark(
+            images_dir=images_dir,
+            ground_truth_dir=ground_truth_dir,
+            workflow_dir=tmp_path / "workflows",
+            output_dir=tmp_path / "benchmark",
+            model_ids=["birefnet"],
+        )
