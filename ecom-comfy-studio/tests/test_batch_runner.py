@@ -258,3 +258,15 @@ def test_batch_preflight_rejects_empty_supplied_masks(
             workflows_dir=repo_root / "workflows",
             segmentation_mask_dir=masks_dir,
         )
+
+
+def test_catalog_rejects_unsafe_sku_identifiers(tmp_path: Path) -> None:
+    unsafe_csv = tmp_path / "unsafe.csv"
+    unsafe_csv.write_text(
+        "sku_id,product_category,studio_image_path,campaign_brief,model_consent_id\n"
+        "../outside,dresses,does-not-need-to-exist.png,lookbook,CONSENT-1\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError):
+        load_catalog_csv(unsafe_csv)
