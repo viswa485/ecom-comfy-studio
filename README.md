@@ -191,6 +191,10 @@ The screenshot is generated from the actual batch summary produced by that CI ru
 - [Custom node installation](ecom-comfy-studio/custom_nodes/README.md)
 - [Sample catalog](ecom-comfy-studio/data/catalog_sample.csv)
 - [Synthetic demo consent registry](ecom-comfy-studio/data/consent_registry.demo.json)
+- [Contribution guidelines](CONTRIBUTING.md)
+- [Security policy](SECURITY.md)
+- [Changelog](CHANGELOG.md)
+- [MIT license](ecom-comfy-studio/LICENSE)
 
 ---
 
