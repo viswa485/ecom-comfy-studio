@@ -69,7 +69,9 @@ def workflow_consent_purpose(workflow_name: str) -> str:
     try:
         return purpose_by_workflow[name]
     except KeyError as exc:
-        raise ValueError(f"No consent purpose is configured for workflow '{workflow_name}'") from exc
+        raise ValueError(
+            f"No consent purpose is configured for workflow '{workflow_name}'"
+        ) from exc
 
 
 def verify_consent(
@@ -156,7 +158,10 @@ def verify_consent(
         return ConsentVerification(
             verified=False, reason="consent_not_yet_valid", **base, **record_fields
         )
-    if record.expires_at is not None and record.expires_at.astimezone(UTC) <= checked_at.astimezone(UTC):
+    if (
+        record.expires_at is not None
+        and record.expires_at.astimezone(UTC) <= checked_at.astimezone(UTC)
+    ):
         return ConsentVerification(
             verified=False, reason="consent_expired", **base, **record_fields
         )
