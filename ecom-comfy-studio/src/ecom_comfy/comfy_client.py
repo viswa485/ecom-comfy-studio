@@ -118,9 +118,7 @@ def patch_workflow(
         inputs = node.get("inputs", {})
 
         # 1. Input image node
-        if (
-            param_tag == "input_image" or (param_tag is None and class_type == "LoadImage")
-        ) and "image" in inputs:
+        if param_tag == "input_image" and "image" in inputs:
             inputs["image"] = input_image_name
 
         # 2. Brand prompt node (ComfyUI custom node supplied by this repository)
