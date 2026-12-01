@@ -260,6 +260,34 @@ def test_batch_preflight_rejects_empty_supplied_masks(
         )
 
 
+
+def test_batch_preflight_rejects_mask_dimensions_that_do_not_match_source(
+    repo_root: Path,
+    tmp_path: Path,
+) -> None:
+    import numpy as np
+    from PIL import Image
+
+    from ecom_comfy.batch_runner import validate_batch_inputs
+
+    csv_path = repo_root / "data" / "catalog_sample.csv"
+    masks_dir = tmp_path / "masks"
+    masks_dir.mkdir()
+
+    for index, item in enumerate(load_catalog_csv(csv_path)):
+        with Image.open(item.studio_image_path) as source:
+            height, width = source.height, source.width
+        shape = (height - 1, width) if index == 0 else (height, width)
+        mask = np.ones(shape, dtype=np.uint8) * 255
+        Image.fromarray(mask, mode="L").save(masks_dir / f"{item.sku_id}.png")
+
+    with pytest.raises(ValueError, match="dimensions .* do not match source image"):
+        validate_batch_inputs(
+            csv_path=csv_path,
+            workflows_dir=repo_root / "workflows",
+            segmentation_mask_dir=masks_dir,
+        )
+
 def test_catalog_rejects_unsafe_sku_identifiers(tmp_path: Path) -> None:
     unsafe_csv = tmp_path / "unsafe.csv"
     unsafe_csv.write_text(
