@@ -92,6 +92,11 @@ async def test_provenance_manifest_fields_and_consent_validation(
     assert payload["consent_reason"] == "verified_against_registry"
     assert len(payload["consent_registry_sha256"]) == 64
     assert payload["consent_purpose"] == "digital_avatar"
+    assert payload["human_approved"] is False
+    assert payload["release_eligible"] is False
+    assert payload["release_status"] in {
+        "AWAITING_HUMAN_APPROVAL", "QA_REVIEW_REQUIRED"
+    }
     assert payload["seed"] == 99
     assert payload["timestamp"] == "2026-12-01T10:30:00+00:00"
     assert payload["qa_metrics"]["decision"] == qa_report.decision.value
