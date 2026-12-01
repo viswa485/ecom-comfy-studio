@@ -130,6 +130,21 @@ def load_catalog_csv(csv_path: Path) -> list[CatalogItem]:
                     model_consent_id=(row.get("model_consent_id") or "").strip(),
                 )
             )
+    if not items:
+        raise ValueError(f"Catalog CSV contains no data rows: {csv_path}")
+
+    seen_skus: set[str] = set()
+    duplicates: set[str] = set()
+    for item in items:
+        normalized_sku = item.sku_id.casefold()
+        if normalized_sku in seen_skus:
+            duplicates.add(item.sku_id)
+        seen_skus.add(normalized_sku)
+    if duplicates:
+        raise ValueError(
+            "Catalog CSV contains duplicate SKU identifiers (case-insensitive): "
+            + ", ".join(sorted(duplicates))
+        )
     return items
 
 
@@ -324,6 +339,10 @@ async def run_batch_async(
                                 output_dir=job_dir,
                                 filename_prefix=f"{item.sku_id}_{wf_path.stem}",
                             )
+                            if not exec_res.output_files:
+                                raise RuntimeError(
+                                    "ComfyUI execution completed without producing output files"
+                                )
                             reports = [
                                 evaluate_asset(
                                     sku_id=item.sku_id,
@@ -349,7 +368,10 @@ async def run_batch_async(
                                 max_attempts,
                             )
 
-                        assert final_exec is not None
+                        if final_exec is None or not final_reports:
+                            raise RuntimeError(
+                                "Workflow produced no QA-evaluable assets after execution"
+                            )
                         results: list[BatchAssetSummary] = []
                         for asset_path, qa_report in zip(
                             final_exec.output_files, final_reports, strict=True
