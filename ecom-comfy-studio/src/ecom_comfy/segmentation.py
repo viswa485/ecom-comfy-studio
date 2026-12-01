@@ -362,9 +362,10 @@ async def run_live_segmentation_benchmark(
     seen_stems: set[str] = set()
     duplicate_stems: set[str] = set()
     for image_path in image_paths:
-        if image_path.stem in seen_stems:
+        normalized_stem = image_path.stem.casefold()
+        if normalized_stem in seen_stems:
             duplicate_stems.add(image_path.stem)
-        seen_stems.add(image_path.stem)
+        seen_stems.add(normalized_stem)
     if duplicate_stems:
         raise ValueError(
             "Input image stems must be unique for output naming; duplicates: "
