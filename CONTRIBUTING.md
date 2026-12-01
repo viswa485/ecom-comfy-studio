@@ -20,7 +20,7 @@ Run the same core checks as CI:
 
 ```bash
 python -m pytest -q
-ruff check src tests
+ruff check src tests custom_nodes
 python -m pip check
 python -m build --sdist --wheel
 ```
