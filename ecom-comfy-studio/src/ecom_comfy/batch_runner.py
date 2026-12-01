@@ -532,21 +532,12 @@ async def run_batch_async(
                     finally:
                         progress.advance(progress_task)
 
-            # Keep only a fixed number of worker tasks alive. A semaphore limits active
-            # generation, but gather(all_jobs) still allocates one coroutine per catalog
-            # row; the queue keeps memory bounded for large catalogs.
-            jobs = [
-                (job_idx, item, wf_path)
-                for job_idx, (item, wf_path) in enumerate(
-                    (item, wf_path) for item in catalog_items for wf_path in workflow_paths
-                )
-            ]
-            job_queue: asyncio.Queue[tuple[int, CatalogItem, Path] | None] = asyncio.Queue()
-            for job in jobs:
-                job_queue.put_nowait(job)
+            # The producer streams jobs into a bounded queue. This caps both worker
+            # coroutines and queued job tuples, rather than only limiting active generation.
             worker_count = min(max(1, concurrency), total_jobs)
-            for _ in range(worker_count):
-                job_queue.put_nowait(None)
+            job_queue: asyncio.Queue[tuple[int, CatalogItem, Path] | None] = asyncio.Queue(
+                maxsize=max(1, worker_count * 2)
+            )
 
             async def _worker() -> None:
                 while True:
@@ -559,7 +550,16 @@ async def run_batch_async(
                     finally:
                         job_queue.task_done()
 
+            async def _producer() -> None:
+                for job_idx, (item, wf_path) in enumerate(
+                    (item, wf_path) for item in catalog_items for wf_path in workflow_paths
+                ):
+                    await job_queue.put((job_idx, item, wf_path))
+                for _ in range(worker_count):
+                    await job_queue.put(None)
+
             workers = [asyncio.create_task(_worker()) for _ in range(worker_count)]
+            await _producer()
             await job_queue.join()
             await asyncio.gather(*workers)
 
