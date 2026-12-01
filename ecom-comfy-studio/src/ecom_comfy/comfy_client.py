@@ -122,8 +122,10 @@ def patch_workflow(
             inputs["image"] = input_image_name
 
         # 2. Brand prompt node (ComfyUI custom node supplied by this repository)
-        if param_tag == "brand_prompt" or class_type == "EcomBrandPrompt":
-            if "campaign_brief" in inputs:
+        if (
+            (param_tag == "brand_prompt" or class_type == "EcomBrandPrompt")
+            and "campaign_brief" in inputs
+        ):
                 inputs["campaign_brief"] = _render_prompt_text(
                     str(inputs["campaign_brief"]), prompt, lighting_cfg
                 )
