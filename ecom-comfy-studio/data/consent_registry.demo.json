@@ -1,0 +1,39 @@
+{
+  "schema_version": "1.0",
+  "_notice": "SYNTHETIC DEMO FIXTURES ONLY. These records are not real model releases, legal evidence, or suitable for production use.",
+  "records": [
+    {
+      "consent_id": "CONSENT-AVATAR-2026-014",
+      "subject_ref": "synthetic-demo-subject-014",
+      "status": "granted",
+      "purposes": ["campaign_image", "digital_avatar", "video_generation"],
+      "sku_ids": ["SKU-TRENCH-001"],
+      "granted_at": "2026-01-01T00:00:00Z",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "evidence_ref": "DEMO-ONLY-NOT-LEGAL-EVIDENCE-014",
+      "source": "synthetic_portfolio_fixture"
+    },
+    {
+      "consent_id": "CONSENT-AVATAR-2026-029",
+      "subject_ref": "synthetic-demo-subject-029",
+      "status": "granted",
+      "purposes": ["campaign_image", "digital_avatar", "video_generation"],
+      "sku_ids": ["SKU-DRESS-002"],
+      "granted_at": "2026-01-01T00:00:00Z",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "evidence_ref": "DEMO-ONLY-NOT-LEGAL-EVIDENCE-029",
+      "source": "synthetic_portfolio_fixture"
+    },
+    {
+      "consent_id": "CONSENT-AVATAR-2026-041",
+      "subject_ref": "synthetic-demo-subject-041",
+      "status": "granted",
+      "purposes": ["campaign_image", "digital_avatar", "video_generation"],
+      "sku_ids": ["SKU-JACKET-003"],
+      "granted_at": "2026-01-01T00:00:00Z",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "evidence_ref": "DEMO-ONLY-NOT-LEGAL-EVIDENCE-041",
+      "source": "synthetic_portfolio_fixture"
+    }
+  ]
+}
