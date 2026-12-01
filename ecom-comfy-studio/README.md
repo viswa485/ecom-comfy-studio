@@ -137,8 +137,9 @@ ruff check src tests
 1. Install ComfyUI and the compatible third-party packs listed in [workflow-dependencies.md](docs/workflow-dependencies.md).
 2. Copy `custom_nodes/ecom_studio_nodes` into `ComfyUI/custom_nodes/`.
 3. Install model files and prepare the separate avatar/mask images listed in the dependency guide.
-4. Restart ComfyUI and open each graph in the UI. Resolve any node-name/version mismatch and validate it manually.
-5. Run the CLI with `--comfy-url http://127.0.0.1:8188` and an organization-managed consent registry.
+4. For per-SKU auxiliary images such as avatar pose plates and try-on masks, arrange files as `workflow-inputs/<SKU>/<workflow-stem>/<filename>` and pass `--workflow-inputs-dir workflow-inputs`. Preflight validates each referenced image and the client uploads it under an execution-unique filename.
+5. Restart ComfyUI and open each graph in the UI. Resolve any node-name/version mismatch and validate it manually.
+6. Run the CLI with `--comfy-url http://127.0.0.1:8188` and an organization-managed consent registry.
 
 Mock-mode tests do not validate model loading, extension compatibility, GPU memory, live WebSocket behavior against every ComfyUI version or visual quality.
 
