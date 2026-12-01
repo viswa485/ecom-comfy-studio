@@ -9,7 +9,6 @@ from pathlib import Path
 
 import numpy as np
 
-
 NODE_FILE = (
     Path(__file__).resolve().parents[1]
     / "custom_nodes"
@@ -92,7 +91,7 @@ def test_release_gate_requires_human_approval_even_after_automated_pass() -> Non
     assert nodes.decide_asset_release("HUMAN_REVIEW", True, True)[0] is False
 
 
-def test_node_mappings_expose_four_comfyui_nodes() -> None:
+def test_node_mappings_expose_five_comfyui_nodes() -> None:
     assert set(nodes.NODE_CLASS_MAPPINGS) == {
         "EcomBrandPrompt",
         "EcomSKUValidator",
