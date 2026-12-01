@@ -590,6 +590,7 @@ class ComfyClient:
         output_dir: Path,
         filename_prefix: str | None = None,
         negative_prompt: str | None = None,
+        auxiliary_inputs: dict[str, Path] | None = None,
         on_progress: Callable[[int, int], None] | None = None,
     ) -> WorkflowExecutionResult:
         """Load, patch, execute (live or mock), and collect workflow outputs."""
@@ -619,6 +620,45 @@ class ComfyClient:
             filename_prefix=prefix,
             negative_prompt=negative_prompt,
         )
+
+        required_auxiliary_names = {
+            str(node.get("inputs", {}).get("image"))
+            for node in patched.values()
+            if node.get("class_type") == "LoadImage"
+            and isinstance(node.get("inputs", {}).get("image"), str)
+            and node.get("_meta", {}).get("ecom_param") != "input_image"
+        }
+        supplied_auxiliary = auxiliary_inputs or {}
+        missing_auxiliary = required_auxiliary_names - set(supplied_auxiliary)
+        unexpected_auxiliary = set(supplied_auxiliary) - required_auxiliary_names
+        if auxiliary_inputs is not None and (missing_auxiliary or unexpected_auxiliary):
+            raise ComfyClientError(
+                "Auxiliary workflow input mapping mismatch; "
+                f"missing={sorted(missing_auxiliary)}, "
+                f"unexpected={sorted(unexpected_auxiliary)}"
+            )
+
+        for node in patched.values():
+            if node.get("class_type") != "LoadImage":
+                continue
+            current_name = node.get("inputs", {}).get("image")
+            if current_name not in supplied_auxiliary:
+                continue
+            auxiliary_path = supplied_auxiliary[str(current_name)]
+            if not auxiliary_path.is_file():
+                raise FileNotFoundError(
+                    f"Auxiliary workflow input not found: {auxiliary_path}"
+                )
+            remote_name = (
+                f"ecom_{uuid.uuid4().hex}_{auxiliary_path.name}"
+                if not self.mock else auxiliary_path.name
+            )
+            node["inputs"]["image"] = await self.upload_image(
+                auxiliary_path,
+                remote_name=remote_name,
+                overwrite=False,
+            )
+
         patched_hash = compute_workflow_hash(patched)
 
         if self.mock:
