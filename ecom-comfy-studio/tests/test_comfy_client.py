@@ -192,6 +192,8 @@ async def test_live_http_client_retry_upload_queue_history_and_download(
 async def test_live_node_preflight_reports_missing_custom_nodes() -> None:
     import httpx
 
+    from ecom_comfy.comfy_client import ComfyClientError
+
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/object_info"
         return httpx.Response(
@@ -213,7 +215,7 @@ async def test_live_node_preflight_reports_missing_custom_nodes() -> None:
         })
         assert present == {"LoadImage", "SaveImage"}
 
-        with pytest.raises(Exception, match="missing required workflow node class"):
+        with pytest.raises(ComfyClientError, match="missing required workflow node class"):
             await client.validate_workflow_nodes({
                 "1": {"class_type": "EcomCameraMotion", "inputs": {}},
             })
