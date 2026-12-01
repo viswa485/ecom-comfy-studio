@@ -58,37 +58,37 @@ The third graph is **camera-motion animation, not generative video synthesis**. 
 
 ## Fashion segmentation and benchmark
 
-The project now includes three live ComfyUI API workflows based on the upstream [1038lab/ComfyUI-RMBG](https://github.com/1038lab/ComfyUI-RMBG) node classes: \`BiRefNetRMBG\`, \`ClothesSegment\` and \`FashionSegmentClothing\`. The upstream node pack is installed separately; its source and weights are not copied into this repository.
+The project now includes three live ComfyUI API workflows based on the upstream [1038lab/ComfyUI-RMBG](https://github.com/1038lab/ComfyUI-RMBG) node classes: `BiRefNetRMBG`, `ClothesSegment` and `FashionSegmentClothing`. The upstream node pack is installed separately; its source and weights are not copied into this repository.
 
 The benchmark requires the same images and manually annotated garment masks for each model. It reports IoU, Dice, precision, recall and boundary F1, plus wall-clock inference latency and approximate sampled VRAM usage. It withholds an overall ranking if any selected model fails on any sample. BiRefNet is a foreground extractor, so compare it to garment-only masks only on isolated product images where the garment is the foreground.
 
 See [the full benchmark and dataset guide](ecom-comfy-studio/docs/segmentation-benchmark.md). Example:
 
-\`\`\`bash
-ecom-comfy benchmark-segmentation \\
-  --images-dir /path/to/dataset/images \\
-  --ground-truth-dir /path/to/dataset/ground-truth \\
-  --workflow-dir workflows/segmentation \\
-  --output-dir outputs/segmentation-benchmark \\
+```bash
+ecom-comfy benchmark-segmentation \
+  --images-dir /path/to/dataset/images \
+  --ground-truth-dir /path/to/dataset/ground-truth \
+  --workflow-dir workflows/segmentation \
+  --output-dir outputs/segmentation-benchmark \
   --comfy-url http://127.0.0.1:8188
-\`\`\`
+```
 
 Refine a predicted mask with connected-component cleanup, small-hole filling and optional edge feathering:
 
-\`\`\`bash
-ecom-comfy refine-mask \\
-  --input outputs/segmentation-benchmark/predictions/fashion_segment/SKU-0001.png \\
+```bash
+ecom-comfy refine-mask \
+  --input outputs/segmentation-benchmark/predictions/fashion_segment/SKU-0001.png \
   --output outputs/refined-masks/SKU-0001.png
-\`\`\`
+```
 
 Then use those masks in the regular batch QA pipeline. The QA report records the mask path/source; the provenance manifest records the chosen model label and mask SHA-256:
 
-\`\`\`bash
-ecom-comfy run --csv data/catalog_sample.csv \\
-  --workflows-dir workflows --output-dir outputs/masked-batch --mock \\
-  --segmentation-mask-dir outputs/refined-masks \\
+```bash
+ecom-comfy run --csv data/catalog_sample.csv \
+  --workflows-dir workflows --output-dir outputs/masked-batch --mock \
+  --segmentation-mask-dir outputs/refined-masks \
   --segmentation-model fashion_segment
-\`\`\`
+```
 
 No benchmark scores are published in this repository because it does not include a labelled fashion dataset. Do not treat synthetic masks, mock mode or inferred masks as ground truth.
 
