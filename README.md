@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/viswa485/ecom-comfy-studio/actions/workflows/ci.yml"><img alt="Python CI" src="https://img.shields.io/badge/CI-GitHub_Actions-2088FF?logo=githubactions&logoColor=white"/></a>
+  <a href="https://github.com/viswa485/ecom-comfy-studio/actions/workflows/ci.yml"><img alt="Python CI status" src="https://github.com/viswa485/ecom-comfy-studio/actions/workflows/ci.yml/badge.svg"/></a>
   <img alt="Python 3.12+" src="https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white"/>
   <img alt="ComfyUI" src="https://img.shields.io/badge/Workflow-ComfyUI-6B4EFF"/>
   <img alt="Project status" src="https://img.shields.io/badge/Status-Portfolio%20reference-64748B"/>
