@@ -372,6 +372,11 @@ async def run_batch_async(
         runtime_system = runtime_stats.get("system") or {}
         comfyui_version = str(runtime_system.get("comfyui_version") or "unknown")
 
+        # Fail before uploading or queuing any SKU if the target ComfyUI instance
+        # does not have every node class referenced by the selected graphs.
+        for workflow_path in workflow_paths:
+            await client.validate_workflow_nodes(load_workflow(workflow_path))
+
         with Progress(
             SpinnerColumn(),
             TextColumn("[progress.description]{task.description}"),
