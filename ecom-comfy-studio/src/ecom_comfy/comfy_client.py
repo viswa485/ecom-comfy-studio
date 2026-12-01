@@ -237,6 +237,7 @@ class ComfyClient:
         self.client_id = client_id or uuid.uuid4().hex
         self._http: httpx.AsyncClient | None = http_client
         self._owns_http = http_client is None
+        self._object_info_cache: set[str] | None = None
 
     async def __aenter__(self) -> ComfyClient:
         if not self.mock and self._http is None:
@@ -320,6 +321,34 @@ class ComfyClient:
             return {"system": {"comfyui_version": "mock"}, "devices": []}
         resp = await self._request_with_retry("GET", "/system_stats")
         return dict(resp.json())
+
+    async def validate_workflow_nodes(self, workflow: dict[str, Any]) -> set[str]:
+        """Check that every workflow node class is registered by the target ComfyUI."""
+        if self.mock:
+            return {
+                str(node.get("class_type"))
+                for node in workflow.values()
+                if isinstance(node, dict) and node.get("class_type")
+            }
+        if self._object_info_cache is None:
+            response = await self._request_with_retry("GET", "/object_info")
+            object_info = response.json()
+            if not isinstance(object_info, dict):
+                raise ComfyClientError("ComfyUI /object_info returned an invalid payload")
+            self._object_info_cache = set(object_info)
+
+        required = {
+            str(node.get("class_type"))
+            for node in workflow.values()
+            if isinstance(node, dict) and node.get("class_type")
+        }
+        missing = sorted(required - self._object_info_cache)
+        if missing:
+            raise ComfyClientError(
+                "ComfyUI is missing required workflow node class(es): "
+                + ", ".join(missing)
+            )
+        return required
 
     async def interrupt(self) -> None:
         """Request interruption of the currently executing prompt on ComfyUI."""
