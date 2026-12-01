@@ -23,6 +23,7 @@ from ecom_comfy.provenance import build_provenance_manifest, write_provenance_ma
 from ecom_comfy.qa_gate import QAThresholds, evaluate_asset, write_qa_report
 from ecom_comfy.segmentation import (
     MODEL_CONFIGS,
+    load_binary_mask,
     refine_mask_file,
     run_live_segmentation_benchmark,
     write_benchmark_markdown,
@@ -56,6 +57,8 @@ class BatchAssetSummary(BaseModel):
     ssim_garment: float
     color_histogram_delta: float
     consent_verified: bool
+    segmentation_model: str | None = None
+    segmentation_mask_path: str | None = None
     attempts: int = 1
     duration_seconds: float = Field(default=0.0, ge=0.0)
     qa_report_path: str
@@ -181,6 +184,19 @@ def validate_batch_inputs(
         if missing_masks:
             raise FileNotFoundError(
                 "Missing segmentation mask(s): " + ", ".join(missing_masks)
+            )
+        invalid_masks: list[str] = []
+        for item in catalog_items:
+            mask_path = segmentation_mask_dir / f"{item.sku_id}.png"
+            try:
+                mask = load_binary_mask(mask_path)
+                if not mask.any():
+                    invalid_masks.append(f"{item.sku_id} ({mask_path}: empty mask)")
+            except (OSError, ValueError) as exc:
+                invalid_masks.append(f"{item.sku_id} ({mask_path}: {exc})")
+        if invalid_masks:
+            raise ValueError(
+                "Invalid segmentation mask(s): " + "; ".join(invalid_masks)
             )
 
     missing_images = [
