@@ -52,7 +52,15 @@ The avatar graph expects these two files to be available in the ComfyUI input di
 - `consented_avatar_base.png` — an approved avatar pose plate with documented permission scope.
 - `avatar_tryon_mask.png` — prepared target-region mask for the avatar inpaint area.
 
-They must be placed in ComfyUI's input directory before the avatar graph is run; the current batch client uploads only the catalog source image and does not resolve per-SKU auxiliary avatar files. These files are not included. Preview mask polarity in the ComfyUI UI before generation; invert masks if the selected inpaint region is reversed. The synthetic consent fixture in this repository is not permission to use any real person's likeness.
+These files are not included. To upload them automatically per catalog SKU, arrange them under:
+```text
+workflow-inputs/
+└── SKU-0001/
+    └── 02_digital_avatar_lookbook/
+        ├── consented_avatar_base.png
+        └── avatar_tryon_mask.png
+```
+Then pass `--workflow-inputs-dir workflow-inputs` to `ecom-comfy run` (or use the same argument with `--dry-run`). Preflight checks each required auxiliary image and the client uploads it using an execution-unique remote name. Without this option, the files must already exist in ComfyUI's input directory. Preview mask polarity in the ComfyUI UI before generation; invert masks if the selected inpaint region is reversed. The synthetic consent fixture in this repository is not permission to use any real person's likeness.
 
 ## What differs in mock mode
 
