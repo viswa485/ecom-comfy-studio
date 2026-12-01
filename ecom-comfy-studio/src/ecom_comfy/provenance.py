@@ -285,7 +285,7 @@ def record_human_review(
 
     temporary_path = manifest_path.with_name(manifest_path.name + ".tmp")
     temporary_path.write_text(
-        json.dumps(payload, indent=2) + "\\n",
+        json.dumps(payload, indent=2) + "\n",
         encoding="utf-8",
     )
     temporary_path.replace(manifest_path)
