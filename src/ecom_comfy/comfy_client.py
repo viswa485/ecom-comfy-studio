@@ -47,22 +47,81 @@ def compute_workflow_hash(workflow: dict[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def load_workflow(workflow_path: Path) -> dict[str, Any]:
-    """Load and minimally validate a ComfyUI API-format workflow JSON file."""
-    if not workflow_path.exists():
-        raise FileNotFoundError(f"Workflow template not found: {workflow_path}")
-
-    with workflow_path.open("r", encoding="utf-8") as fh:
-        data = json.load(fh)
-
-    if not isinstance(data, dict) or not data:
-        raise ComfyClientError(f"Invalid ComfyUI API workflow JSON in {workflow_path}")
+def _validate_workflow_dag(data: dict[str, Any], workflow_path: Path) -> None:
+    """Verify node schemas, link targets, and acyclicity for a ComfyUI API graph."""
+    adjacency: dict[str, list[str]] = {node_id: [] for node_id in data}
 
     for node_id, node in data.items():
         if not isinstance(node, dict) or "class_type" not in node or "inputs" not in node:
             raise ComfyClientError(
                 f"Node '{node_id}' in {workflow_path} is missing 'class_type' or 'inputs'"
             )
+        class_type = node.get("class_type")
+        inputs = node.get("inputs")
+        if not isinstance(class_type, str) or not class_type.strip():
+            raise ComfyClientError(
+                f"Node '{node_id}' in {workflow_path} has an invalid 'class_type'"
+            )
+        if not isinstance(inputs, dict):
+            raise ComfyClientError(f"Node '{node_id}' in {workflow_path} must have a dict 'inputs'")
+        for input_name, value in inputs.items():
+            if (
+                isinstance(value, list)
+                and len(value) == 2
+                and isinstance(value[0], str)
+                and isinstance(value[1], int)
+            ):
+                target_id = value[0]
+                if target_id not in data:
+                    raise ComfyClientError(
+                        f"Node '{node_id}' input '{input_name}' in {workflow_path} "
+                        f"references missing node '{target_id}'"
+                    )
+                if target_id == node_id:
+                    raise ComfyClientError(
+                        f"Node '{node_id}' input '{input_name}' in {workflow_path} "
+                        "contains a self-reference"
+                    )
+                adjacency[node_id].append(target_id)
+
+    # Detect cycles in dependency graph (0 = unvisited, 1 = visiting, 2 = visited)
+    state: dict[str, int] = {}
+
+    def _visit(nid: str) -> None:
+        node_state = state.get(nid, 0)
+        if node_state == 1:
+            raise ComfyClientError(
+                f"Workflow graph in {workflow_path} contains a cycle involving node '{nid}'"
+            )
+        if node_state == 2:
+            return
+        state[nid] = 1
+        for dep in adjacency[nid]:
+            _visit(dep)
+        state[nid] = 2
+
+    for nid in data:
+        if state.get(nid, 0) == 0:
+            _visit(nid)
+
+
+def load_workflow(workflow_path: Path) -> dict[str, Any]:
+    """Load and validate a ComfyUI API-format workflow JSON file."""
+    if not workflow_path.exists():
+        raise FileNotFoundError(f"Workflow template not found: {workflow_path}")
+
+    try:
+        with workflow_path.open("r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except json.JSONDecodeError as exc:
+        raise ComfyClientError(
+            f"Malformed JSON in ComfyUI workflow {workflow_path}: {exc}"
+        ) from exc
+
+    if not isinstance(data, dict) or not data:
+        raise ComfyClientError(f"Invalid ComfyUI API workflow JSON in {workflow_path}")
+
+    _validate_workflow_dag(data, workflow_path)
     return data
 
 
@@ -124,12 +183,11 @@ def patch_workflow(
 
         # 2. Brand prompt node (ComfyUI custom node supplied by this repository)
         if (
-            (param_tag == "brand_prompt" or class_type == "EcomBrandPrompt")
-            and "campaign_brief" in inputs
-        ):
-                inputs["campaign_brief"] = _render_prompt_text(
-                    str(inputs["campaign_brief"]), prompt, lighting_cfg
-                )
+            param_tag == "brand_prompt" or class_type == "EcomBrandPrompt"
+        ) and "campaign_brief" in inputs:
+            inputs["campaign_brief"] = _render_prompt_text(
+                str(inputs["campaign_brief"]), prompt, lighting_cfg
+            )
 
         # 3. Positive prompt node. A linked input must remain a ComfyUI link;
         # the upstream EcomBrandPrompt node owns the dynamic prompt in that case.
@@ -137,7 +195,7 @@ def patch_workflow(
             param_tag is None
             and class_type == "CLIPTextEncode"
             and "negative" not in title
-            and "prompt" not in title.replace("positive", "")
+            and "guardrail" not in title
         ):
             target_key = "text" if "text" in inputs else "prompt" if "prompt" in inputs else None
             if target_key is not None:
@@ -149,9 +207,7 @@ def patch_workflow(
                     and value[0] in patched
                 )
                 if not is_link:
-                    inputs[target_key] = _render_prompt_text(
-                        str(value), prompt, lighting_cfg
-                    )
+                    inputs[target_key] = _render_prompt_text(str(value), prompt, lighting_cfg)
 
         # 3. Optional negative prompt override
         if (
@@ -187,9 +243,7 @@ def patch_workflow(
             if "light_direction" in inputs:
                 inputs["light_direction"] = lighting_cfg.light_direction
             if "text" in inputs:
-                inputs["text"] = _render_prompt_text(
-                    str(inputs["text"]), prompt, lighting_cfg
-                )
+                inputs["text"] = _render_prompt_text(str(inputs["text"]), prompt, lighting_cfg)
 
         # 6. Output filename prefix
         if (
@@ -238,6 +292,7 @@ class ComfyClient:
         self._http: httpx.AsyncClient | None = http_client
         self._owns_http = http_client is None
         self._object_info_cache: set[str] | None = None
+        self._object_info_lock = asyncio.Lock()
 
     async def __aenter__(self) -> ComfyClient:
         if not self.mock and self._http is None:
@@ -273,11 +328,7 @@ class ComfyClient:
         not retried because a lost response can otherwise enqueue duplicate work.
         """
         client = self._get_http()
-        can_retry = (
-            method.upper() in {"GET", "HEAD", "OPTIONS"}
-            if retryable is None
-            else retryable
-        )
+        can_retry = method.upper() in {"GET", "HEAD", "OPTIONS"} if retryable is None else retryable
         max_attempts = self.max_retries if can_retry else 1
         last_exc: Exception | None = None
 
@@ -330,12 +381,13 @@ class ComfyClient:
                 for node in workflow.values()
                 if isinstance(node, dict) and node.get("class_type")
             }
-        if self._object_info_cache is None:
-            response = await self._request_with_retry("GET", "/object_info")
-            object_info = response.json()
-            if not isinstance(object_info, dict):
-                raise ComfyClientError("ComfyUI /object_info returned an invalid payload")
-            self._object_info_cache = set(object_info)
+        async with self._object_info_lock:
+            if self._object_info_cache is None:
+                response = await self._request_with_retry("GET", "/object_info")
+                object_info = response.json()
+                if not isinstance(object_info, dict):
+                    raise ComfyClientError("ComfyUI /object_info returned an invalid payload")
+                self._object_info_cache = set(object_info)
 
         required = {
             str(node.get("class_type"))
@@ -345,8 +397,7 @@ class ComfyClient:
         missing = sorted(required - self._object_info_cache)
         if missing:
             raise ComfyClientError(
-                "ComfyUI is missing required workflow node class(es): "
-                + ", ".join(missing)
+                "ComfyUI is missing required workflow node class(es): " + ", ".join(missing)
             )
         return required
 
@@ -490,9 +541,7 @@ class ComfyClient:
 
         if await self._wait_for_history_completion(prompt_id):
             return
-        raise ComfyClientError(
-            f"ComfyUI WebSocket closed before prompt_id '{prompt_id}' completed"
-        )
+        raise ComfyClientError(f"ComfyUI WebSocket closed before prompt_id '{prompt_id}' completed")
 
     async def queue_prompt_and_wait(
         self,
@@ -566,7 +615,7 @@ class ComfyClient:
         history = resp.json()
         if prompt_id not in history:
             raise ComfyClientError(f"Prompt ID '{prompt_id}' not found in /history")
-        return history[prompt_id]
+        return dict(history[prompt_id])
 
     async def download_outputs(
         self,
@@ -576,6 +625,7 @@ class ComfyClient:
         """Download all generated images or videos referenced in ``history_entry``."""
         output_dir.mkdir(parents=True, exist_ok=True)
         downloaded: list[Path] = []
+        used_names: set[str] = set()
 
         outputs = history_entry.get("outputs", {})
         for node_output in outputs.values():
@@ -602,7 +652,16 @@ class ComfyClient:
                         "type": item.get("type", "output"),
                     }
                     resp = await self._request_with_retry("GET", "/view", params=params)
-                    dest = output_dir / filename
+                    target_name = filename
+                    if target_name in used_names:
+                        stem = Path(filename).stem
+                        suffix = Path(filename).suffix
+                        counter = 1
+                        while f"{stem}_{counter}{suffix}" in used_names:
+                            counter += 1
+                        target_name = f"{stem}_{counter}{suffix}"
+                    used_names.add(target_name)
+                    dest = output_dir / target_name
                     dest.write_bytes(resp.content)
                     downloaded.append(dest)
 
@@ -676,12 +735,11 @@ class ComfyClient:
                 continue
             auxiliary_path = supplied_auxiliary[str(current_name)]
             if not auxiliary_path.is_file():
-                raise FileNotFoundError(
-                    f"Auxiliary workflow input not found: {auxiliary_path}"
-                )
+                raise FileNotFoundError(f"Auxiliary workflow input not found: {auxiliary_path}")
             remote_name = (
                 f"ecom_{uuid.uuid4().hex}_{auxiliary_path.name}"
-                if not self.mock else auxiliary_path.name
+                if not self.mock
+                else auxiliary_path.name
             )
             uploaded_auxiliary_name = await self.upload_image(
                 auxiliary_path,
@@ -794,9 +852,7 @@ class ComfyClient:
                 ).astype(np.uint8)
                 frame_img = Image.fromarray(shimmer, mode="RGB")
                 if lighting_cfg.intensity != 1.0:
-                    frame_img = ImageEnhance.Brightness(frame_img).enhance(
-                        1.0 + 0.01 * phase
-                    )
+                    frame_img = ImageEnhance.Brightness(frame_img).enhance(1.0 + 0.01 * phase)
                 frames.append(frame_img)
 
             frames[0].save(

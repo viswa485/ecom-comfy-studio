@@ -32,7 +32,7 @@ def test_qa_gate_pass_on_faithful_output(
     Image.fromarray(out.astype(np.uint8), mode="RGB").save(gen_path, format="PNG")
 
     mask = np.zeros((h, w), dtype=np.uint8)
-    mask[int(h * 0.15):int(h * 0.85), int(w * 0.15):int(w * 0.85)] = 255
+    mask[int(h * 0.15) : int(h * 0.85), int(w * 0.15) : int(w * 0.85)] = 255
     mask_path = tmp_path / "validated-garment-mask.png"
     Image.fromarray(mask, mode="L").save(mask_path)
 
@@ -141,7 +141,6 @@ def test_qa_thresholds_rejects_inverted_bounds() -> None:
         QAThresholds(color_delta_pass_max=0.40, color_delta_retry_max=0.20)
 
 
-
 def test_qa_gate_uses_sharpness_and_mask_reliability() -> None:
     base = QAMetrics(
         ssim_garment=0.95,
@@ -217,9 +216,7 @@ def test_qa_rejects_supplied_mask_with_wrong_dimensions(
     with Image.open(sample_studio_image) as source:
         width, height = source.size
     wrong_size_mask = tmp_path / "wrong-size-mask.png"
-    Image.fromarray(np.ones((height // 2, width // 2), dtype=np.uint8) * 255).save(
-        wrong_size_mask
-    )
+    Image.fromarray(np.ones((height // 2, width // 2), dtype=np.uint8) * 255).save(wrong_size_mask)
     with pytest.raises(ValueError, match="do not match reference image dimensions"):
         evaluate_asset(
             sku_id="SKU-MASK-DIM",

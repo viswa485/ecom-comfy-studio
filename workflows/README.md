@@ -33,16 +33,15 @@ The graph contains an `EcomBrandPrompt` node (ID `18`) connected to the positive
 
 ## 2. Digital avatar lookbook
 
-`02_digital_avatar_lookbook.json` takes four separately managed image inputs:
+`02_digital_avatar_lookbook.json` takes three image inputs:
 
-- Node `2`: uploaded catalog garment reference (patched by the Python client).
+- Node `2`: uploaded catalog garment reference (patched by the Python client via `_meta.ecom_param = "input_image"`).
 - Node `3`: `consented_avatar_base.png` pose plate.
-- Node `4`: `garment_alpha_mask.png`.
-- Node `5`: `avatar_tryon_mask.png`.
+- Node `5`: `avatar_tryon_mask.png` target-region mask for the avatar inpaint area.
 
-The graph applies SDXL IP-Adapter Plus to the garment reference and OpenPose ControlNet to the approved avatar pose. It then samples an inpainted composition and upscales the still.
+The graph loads SDXL IP-Adapter Plus (`IPAdapterModelLoader` node `20` and `CLIPVisionLoader` node `21`) for garment reference conditioning and OpenPose ControlNet for the approved avatar pose. It then samples an inpainted composition and upscales the still.
 
-The graph contains an `EcomBrandPrompt` node (ID `19`) connected to the positive `CLIPTextEncode` node (ID `6`). The three avatar/mask files are external inputs and are not included in the repository. Use only a pose plate with a documented permission scope.
+The graph contains an `EcomBrandPrompt` node (ID `19`) connected to the positive `CLIPTextEncode` node (ID `6`). The two auxiliary avatar/mask files are external inputs and are not included in the repository; pass `--workflow-inputs-dir` to upload them per SKU, or preload them in ComfyUI's input directory. Use only a pose plate with a documented permission scope.
 
 ## 3. Motion from stills
 

@@ -58,8 +58,8 @@ def _as_binary(mask: np.ndarray) -> np.ndarray:
     if arr.dtype == np.bool_:
         return arr
     if np.issubdtype(arr.dtype, np.floating) and arr.size and float(np.nanmax(arr)) <= 1.0:
-        return np.nan_to_num(arr, nan=0.0) >= 0.5
-    return np.nan_to_num(arr, nan=0.0) >= 128
+        return np.asarray(np.nan_to_num(arr, nan=0.0) >= 0.5, dtype=np.bool_)
+    return np.asarray(np.nan_to_num(arr, nan=0.0) >= 128, dtype=np.bool_)
 
 
 def load_binary_mask(mask_path: Path) -> np.ndarray:
@@ -98,15 +98,9 @@ def mask_metrics(
     dice_denominator = truth_count + prediction_count
     dice = (2 * intersection / dice_denominator) if dice_denominator else 1.0
     precision = (
-        intersection / prediction_count
-        if prediction_count
-        else (1.0 if not truth_count else 0.0)
+        intersection / prediction_count if prediction_count else (1.0 if not truth_count else 0.0)
     )
-    recall = (
-        intersection / truth_count
-        if truth_count
-        else (1.0 if not prediction_count else 0.0)
-    )
+    recall = intersection / truth_count if truth_count else (1.0 if not prediction_count else 0.0)
 
     kernel_size = max(1, boundary_tolerance_px * 2 + 1)
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (kernel_size, kernel_size))
@@ -133,8 +127,7 @@ def mask_metrics(
             / prediction_boundary_count
         )
         boundary_recall = (
-            float(np.logical_and(truth_boundary, prediction_dilated).sum())
-            / truth_boundary_count
+            float(np.logical_and(truth_boundary, prediction_dilated).sum()) / truth_boundary_count
         )
         boundary_f1 = (
             2.0 * boundary_precision * boundary_recall / (boundary_precision + boundary_recall)
@@ -175,7 +168,7 @@ def refine_mask_array(
     if feather_radius < 0:
         raise ValueError("feather_radius must be >= 0")
 
-    binary = (_as_binary(mask).astype(np.uint8) * 255)
+    binary = _as_binary(mask).astype(np.uint8) * 255
     if min_component_area > 1:
         count, labels, stats, _ = cv2.connectedComponentsWithStats(
             (binary > 0).astype(np.uint8), connectivity=8
@@ -197,10 +190,7 @@ def refine_mask_array(
             component_height = int(stats[label, cv2.CC_STAT_HEIGHT])
             area = int(stats[label, cv2.CC_STAT_AREA])
             touches_border = (
-                x == 0
-                or y == 0
-                or x + component_width >= width
-                or y + component_height >= height
+                x == 0 or y == 0 or x + component_width >= width or y + component_height >= height
             )
             if not touches_border and area <= max_hole_area:
                 binary[labels == label] = 255
@@ -211,11 +201,14 @@ def refine_mask_array(
     ):
         if size > 1:
             kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
-            binary = cv2.morphologyEx(binary, operation, kernel)
+            binary = np.asarray(cv2.morphologyEx(binary, operation, kernel), dtype=np.uint8)
 
     if feather_radius > 0:
         kernel_size = max(3, int(round(feather_radius * 6)) | 1)
-        binary = cv2.GaussianBlur(binary, (kernel_size, kernel_size), feather_radius)
+        binary = np.asarray(
+            cv2.GaussianBlur(binary, (kernel_size, kernel_size), feather_radius),
+            dtype=np.uint8,
+        )
     return np.clip(binary, 0, 255).astype(np.uint8)
 
 
@@ -354,7 +347,8 @@ async def run_live_segmentation_benchmark(
         raise FileNotFoundError(f"Segmentation workflow directory not found: {workflow_dir}")
 
     image_paths = sorted(
-        path for path in images_dir.iterdir()
+        path
+        for path in images_dir.iterdir()
         if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS
     )
     if not image_paths:
@@ -397,8 +391,7 @@ async def run_live_segmentation_benchmark(
         samples.append((image_path, matches[0]))
 
     workflow_paths = {
-        model_id: workflow_dir / MODEL_CONFIGS[model_id]["workflow"]
-        for model_id in selected_models
+        model_id: workflow_dir / MODEL_CONFIGS[model_id]["workflow"] for model_id in selected_models
     }
     for model_id, path in workflow_paths.items():
         if not path.is_file():
@@ -440,9 +433,7 @@ async def run_live_segmentation_benchmark(
                     baseline_stats = await client.health_check()
                     baseline = _vram_used_mb(baseline_stats)
                     started = time.perf_counter()
-                    monitor = asyncio.create_task(
-                        _sample_vram(client, stop_event, samples_vram)
-                    )
+                    monitor = asyncio.create_task(_sample_vram(client, stop_event, samples_vram))
                     execution = await client.execute_workflow(
                         workflow_path,
                         input_image_path=image_path,
@@ -476,43 +467,48 @@ async def run_live_segmentation_benchmark(
                     )
                     sampled_delta = (
                         round(max(0.0, max(observed_values) - baseline), 3)
-                        if baseline is not None and observed_values else None
+                        if baseline is not None and observed_values
+                        else None
                     )
-                    rows_by_model[model_id].append({
-                        "sample_id": image_path.stem,
-                        "image_path": str(image_path),
-                        "ground_truth_mask_path": str(ground_truth_path),
-                        "prediction_mask_path": str(final_mask_path),
-                        "source_image_sha256": _sha256(image_path),
-                        "ground_truth_mask_sha256": _sha256(ground_truth_path),
-                        "prediction_mask_sha256": _sha256(final_mask_path),
-                        "workflow_hash": execution.workflow_hash,
-                        "end_to_end_seconds": round(elapsed, 3),
-                        "baseline_vram_used_mb": (
-                            round(baseline, 3) if baseline is not None else None
-                        ),
-                        "observed_vram_used_mb_max": (
-                            round(max(observed_values), 3) if observed_values else None
-                        ),
-                        "sampled_vram_delta_mb": sampled_delta,
-                        "metrics": mask_metrics(
-                            ground_truth,
-                            predicted,
-                            boundary_tolerance_px=boundary_tolerance_px,
-                        ),
-                    })
+                    rows_by_model[model_id].append(
+                        {
+                            "sample_id": image_path.stem,
+                            "image_path": str(image_path),
+                            "ground_truth_mask_path": str(ground_truth_path),
+                            "prediction_mask_path": str(final_mask_path),
+                            "source_image_sha256": _sha256(image_path),
+                            "ground_truth_mask_sha256": _sha256(ground_truth_path),
+                            "prediction_mask_sha256": _sha256(final_mask_path),
+                            "workflow_hash": execution.workflow_hash,
+                            "end_to_end_seconds": round(elapsed, 3),
+                            "baseline_vram_used_mb": (
+                                round(baseline, 3) if baseline is not None else None
+                            ),
+                            "observed_vram_used_mb_max": (
+                                round(max(observed_values), 3) if observed_values else None
+                            ),
+                            "sampled_vram_delta_mb": sampled_delta,
+                            "metrics": mask_metrics(
+                                ground_truth,
+                                predicted,
+                                boundary_tolerance_px=boundary_tolerance_px,
+                            ),
+                        }
+                    )
                 except Exception as exc:
                     logger.exception(
                         "Segmentation benchmark failed: model=%s image=%s",
                         model_id,
                         image_path.name,
                     )
-                    rows_by_model[model_id].append({
-                        "sample_id": image_path.stem,
-                        "image_path": str(image_path),
-                        "ground_truth_mask_path": str(ground_truth_path),
-                        "error": str(exc),
-                    })
+                    rows_by_model[model_id].append(
+                        {
+                            "sample_id": image_path.stem,
+                            "image_path": str(image_path),
+                            "ground_truth_mask_path": str(ground_truth_path),
+                            "error": str(exc),
+                        }
+                    )
                 finally:
                     stop_event.set()
                     if monitor is not None:
@@ -579,26 +575,36 @@ async def run_live_segmentation_benchmark(
         writer = csv.DictWriter(
             stream,
             fieldnames=[
-                "sample_id", "model_id", "end_to_end_seconds",
-                "observed_vram_used_mb_max", "sampled_vram_delta_mb",
-                "iou", "dice", "precision", "recall", "boundary_f1",
-                "prediction_mask_path", "error",
+                "sample_id",
+                "model_id",
+                "end_to_end_seconds",
+                "observed_vram_used_mb_max",
+                "sampled_vram_delta_mb",
+                "iou",
+                "dice",
+                "precision",
+                "recall",
+                "boundary_f1",
+                "prediction_mask_path",
+                "error",
             ],
         )
         writer.writeheader()
         for model_id in selected_models:
             for row in rows_by_model[model_id]:
                 metric_values = row.get("metrics", {})
-                writer.writerow({
-                    "sample_id": row["sample_id"],
-                    "model_id": model_id,
-                    "end_to_end_seconds": row.get("end_to_end_seconds"),
-                    "observed_vram_used_mb_max": row.get("observed_vram_used_mb_max"),
-                    "sampled_vram_delta_mb": row.get("sampled_vram_delta_mb"),
-                    **metric_values,
-                    "prediction_mask_path": row.get("prediction_mask_path"),
-                    "error": row.get("error"),
-                })
+                writer.writerow(
+                    {
+                        "sample_id": row["sample_id"],
+                        "model_id": model_id,
+                        "end_to_end_seconds": row.get("end_to_end_seconds"),
+                        "observed_vram_used_mb_max": row.get("observed_vram_used_mb_max"),
+                        "sampled_vram_delta_mb": row.get("sampled_vram_delta_mb"),
+                        **metric_values,
+                        "prediction_mask_path": row.get("prediction_mask_path"),
+                        "error": row.get("error"),
+                    }
+                )
     return report
 
 
@@ -640,14 +646,16 @@ def write_benchmark_markdown(report: dict[str, Any], output_path: Path) -> Path:
             lines.append(f"Highest mean IoU on this dataset: **{winner['display_name']}**.")
     else:
         lines.append("No overall rank is published because one or more model/image runs failed.")
-    lines.extend([
-        "",
-        (
-            "These are dataset-specific results. Review the per-sample CSV and masks "
-            "before selecting a model."
-        ),
-        "Sampled VRAM delta is approximate; it is not a GPU allocator peak measurement.",
-        "",
-    ])
+    lines.extend(
+        [
+            "",
+            (
+                "These are dataset-specific results. Review the per-sample CSV and masks "
+                "before selecting a model."
+            ),
+            "Sampled VRAM delta is approximate; it is not a GPU allocator peak measurement.",
+            "",
+        ]
+    )
     output_path.write_text("\n".join(lines), encoding="utf-8")
     return output_path

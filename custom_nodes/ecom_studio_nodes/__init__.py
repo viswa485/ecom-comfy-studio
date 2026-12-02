@@ -3,6 +3,7 @@
 The module intentionally depends only on the Python standard library so it can be
 installed into a ComfyUI custom_nodes directory without importing the API package.
 """
+
 from __future__ import annotations
 
 import json
@@ -11,8 +12,9 @@ from datetime import UTC, datetime
 from typing import Any
 
 
-def compose_brand_prompt(brand_name: str, campaign_brief: str, visual_tone: str,
-                         brand_colors: str, hard_constraints: str) -> str:
+def compose_brand_prompt(
+    brand_name: str, campaign_brief: str, visual_tone: str, brand_colors: str, hard_constraints: str
+) -> str:
     """Build a transparent, inspectable prompt from a small brand profile."""
     required = {"brand_name": brand_name.strip(), "campaign_brief": campaign_brief.strip()}
     missing = [key for key, value in required.items() if not value]
@@ -31,8 +33,9 @@ def compose_brand_prompt(brand_name: str, campaign_brief: str, visual_tone: str,
     return "\n".join(parts)
 
 
-def verify_registry_consent(registry_json: str, consent_id: str, sku_id: str,
-                            purpose: str, *, now: datetime | None = None) -> tuple[bool, str]:
+def verify_registry_consent(
+    registry_json: str, consent_id: str, sku_id: str, purpose: str, *, now: datetime | None = None
+) -> tuple[bool, str]:
     """Fail-closed consent lookup used by the ComfyUI node and its unit tests."""
     if not consent_id.strip() or not sku_id.strip() or not purpose.strip():
         return False, "consent_id_sku_or_purpose_missing"
@@ -46,7 +49,8 @@ def verify_registry_consent(registry_json: str, consent_id: str, sku_id: str,
     if not isinstance(records, list):
         return False, "registry_records_invalid"
     matches = [
-        record for record in records
+        record
+        for record in records
         if isinstance(record, dict)
         and str(record.get("consent_id", "")).casefold() == consent_id.strip().casefold()
     ]
@@ -80,8 +84,7 @@ def verify_registry_consent(registry_json: str, consent_id: str, sku_id: str,
         granted_at = datetime.fromisoformat(str(record["granted_at"]).replace("Z", "+00:00"))
         expires_raw = record.get("expires_at")
         expires_at = (
-            datetime.fromisoformat(str(expires_raw).replace("Z", "+00:00"))
-            if expires_raw else None
+            datetime.fromisoformat(str(expires_raw).replace("Z", "+00:00")) if expires_raw else None
         )
     except (KeyError, TypeError, ValueError):
         return False, "consent_validity_window_invalid"
@@ -95,8 +98,9 @@ def verify_registry_consent(registry_json: str, consent_id: str, sku_id: str,
     return True, "verified_against_registry"
 
 
-def decide_asset_release(qa_decision: str, consent_verified: bool,
-                         human_approved: bool) -> tuple[bool, str, str]:
+def decide_asset_release(
+    qa_decision: str, consent_verified: bool, human_approved: bool
+) -> tuple[bool, str, str]:
     """Require QA PASS, verified consent and explicit human approval for release."""
     decision = qa_decision.strip().upper()
     if not consent_verified:
@@ -104,53 +108,71 @@ def decide_asset_release(qa_decision: str, consent_verified: bool,
     if decision != "PASS":
         return False, "REVIEW_REQUIRED", f"QA decision is {decision or 'MISSING'}"
     if not human_approved:
-        return False, "AWAITING_HUMAN_APPROVAL", (
-            "Automated QA is not a substitute for creative approval"
+        return (
+            False,
+            "AWAITING_HUMAN_APPROVAL",
+            ("Automated QA is not a substitute for creative approval"),
         )
     return True, "RELEASE_ELIGIBLE", "QA, consent and human approval gates passed"
 
 
 class EcomBrandPrompt:
     """Compose a consistent fashion campaign prompt from brand-level fields."""
+
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, Any]:
-        return {"required": {
-            "brand_name": ("STRING", {"default": "Demo Studio"}),
-            "campaign_brief": ("STRING", {"multiline": True}),
-            "visual_tone": ("STRING", {"default": "premium editorial, natural light"}),
-            "brand_colors": ("STRING", {"default": "preserve product reference colors"}),
-            "hard_constraints": ("STRING", {
-                "default": "Do not alter garment cut, pattern, logo or material"
-            }),
-        }}
+        return {
+            "required": {
+                "brand_name": ("STRING", {"default": "Demo Studio"}),
+                "campaign_brief": ("STRING", {"multiline": True}),
+                "visual_tone": ("STRING", {"default": "premium editorial, natural light"}),
+                "brand_colors": ("STRING", {"default": "preserve product reference colors"}),
+                "hard_constraints": (
+                    "STRING",
+                    {"default": "Do not alter garment cut, pattern, logo or material"},
+                ),
+            }
+        }
+
     RETURN_TYPES = ("STRING",)
     RETURN_NAMES = ("brand_conditioned_prompt",)
     FUNCTION = "compose"
     CATEGORY = "Ecom Studio/Brand"
 
-    def compose(self, brand_name: str, campaign_brief: str, visual_tone: str,
-                brand_colors: str, hard_constraints: str) -> tuple[str]:
-        return (compose_brand_prompt(
-            brand_name, campaign_brief, visual_tone, brand_colors, hard_constraints
-        ),)
+    def compose(
+        self,
+        brand_name: str,
+        campaign_brief: str,
+        visual_tone: str,
+        brand_colors: str,
+        hard_constraints: str,
+    ) -> tuple[str]:
+        return (
+            compose_brand_prompt(
+                brand_name, campaign_brief, visual_tone, brand_colors, hard_constraints
+            ),
+        )
 
 
 class EcomSKUValidator:
     """Validate catalog fields before an expensive generation run."""
+
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, Any]:
-        return {"required": {
-            "sku_id": ("STRING", {"default": "SKU-0001"}),
-            "product_category": ("STRING", {"default": "outerwear"}),
-            "campaign_brief": ("STRING", {"multiline": True}),
-        }}
+        return {
+            "required": {
+                "sku_id": ("STRING", {"default": "SKU-0001"}),
+                "product_category": ("STRING", {"default": "outerwear"}),
+                "campaign_brief": ("STRING", {"multiline": True}),
+            }
+        }
+
     RETURN_TYPES = ("BOOLEAN", "STRING")
     RETURN_NAMES = ("valid", "validation_report")
     FUNCTION = "validate"
     CATEGORY = "Ecom Studio/Catalog"
 
-    def validate(self, sku_id: str, product_category: str,
-                 campaign_brief: str) -> tuple[bool, str]:
+    def validate(self, sku_id: str, product_category: str, campaign_brief: str) -> tuple[bool, str]:
         issues: list[str] = []
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{1,63}", sku_id.strip()):
             issues.append("sku_id must be 2-64 safe identifier characters")
@@ -164,40 +186,50 @@ class EcomSKUValidator:
 
 class EcomConsentRegistryGate:
     """Verify consent scope and validity from an explicit registry JSON input."""
+
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, Any]:
-        return {"required": {
-            "consent_id": ("STRING", {"default": ""}),
-            "sku_id": ("STRING", {"default": ""}),
-            "purpose": (["campaign_image", "digital_avatar", "video_generation"],),
-            "registry_json": ("STRING", {"multiline": True}),
-        }}
+        return {
+            "required": {
+                "consent_id": ("STRING", {"default": ""}),
+                "sku_id": ("STRING", {"default": ""}),
+                "purpose": (["campaign_image", "digital_avatar", "video_generation"],),
+                "registry_json": ("STRING", {"multiline": True}),
+            }
+        }
+
     RETURN_TYPES = ("BOOLEAN", "STRING")
     RETURN_NAMES = ("consent_verified", "verification_reason")
     FUNCTION = "verify"
     CATEGORY = "Ecom Studio/Governance"
 
-    def verify(self, consent_id: str, sku_id: str, purpose: str,
-               registry_json: str) -> tuple[bool, str]:
+    def verify(
+        self, consent_id: str, sku_id: str, purpose: str, registry_json: str
+    ) -> tuple[bool, str]:
         return verify_registry_consent(registry_json, consent_id, sku_id, purpose)
 
 
 class EcomAssetReleaseGate:
     """Block release until all automated checks and a human approval are present."""
+
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, Any]:
-        return {"required": {
-            "qa_decision": (["PASS", "RETRY", "HUMAN_REVIEW"],),
-            "consent_verified": ("BOOLEAN", {"default": False}),
-            "human_approved": ("BOOLEAN", {"default": False}),
-        }}
+        return {
+            "required": {
+                "qa_decision": (["PASS", "RETRY", "HUMAN_REVIEW"],),
+                "consent_verified": ("BOOLEAN", {"default": False}),
+                "human_approved": ("BOOLEAN", {"default": False}),
+            }
+        }
+
     RETURN_TYPES = ("BOOLEAN", "STRING", "STRING")
     RETURN_NAMES = ("release_eligible", "release_status", "reason")
     FUNCTION = "evaluate"
     CATEGORY = "Ecom Studio/Release"
 
-    def evaluate(self, qa_decision: str, consent_verified: bool,
-                 human_approved: bool) -> tuple[bool, str, str]:
+    def evaluate(
+        self, qa_decision: str, consent_verified: bool, human_approved: bool
+    ) -> tuple[bool, str, str]:
         return decide_asset_release(qa_decision, consent_verified, human_approved)
 
 
@@ -231,6 +263,8 @@ def render_camera_motion(
 
     height, width = image.shape[:2]
     center = (width / 2.0, height / 2.0)
+    is_float = np.issubdtype(image.dtype, np.floating)
+    float_upper = 1.0 if (not image.size or float(np.nanmax(image)) <= 1.0) else 255.0
     frames = []
     for index in range(frame_count):
         t = index / (frame_count - 1)
@@ -250,6 +284,9 @@ def render_camera_motion(
             flags=cv2.INTER_CUBIC,
             borderMode=cv2.BORDER_REFLECT_101,
         )
+        if is_float:
+            # Bicubic interpolation can overshoot normalized [0, 1] pixel bounds.
+            frame = np.clip(frame, 0.0, float_upper).astype(image.dtype, copy=False)
         frames.append(frame)
 
     return np.stack(frames, axis=0)

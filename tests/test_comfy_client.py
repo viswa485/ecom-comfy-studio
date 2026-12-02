@@ -209,16 +209,20 @@ async def test_live_node_preflight_reports_missing_custom_nodes() -> None:
         transport=httpx.MockTransport(handler),
     ) as http:
         client = ComfyClient(base_url="http://comfy.local", http_client=http)
-        present = await client.validate_workflow_nodes({
-            "1": {"class_type": "LoadImage", "inputs": {}},
-            "2": {"class_type": "SaveImage", "inputs": {}},
-        })
+        present = await client.validate_workflow_nodes(
+            {
+                "1": {"class_type": "LoadImage", "inputs": {}},
+                "2": {"class_type": "SaveImage", "inputs": {}},
+            }
+        )
         assert present == {"LoadImage", "SaveImage"}
 
         with pytest.raises(ComfyClientError, match="missing required workflow node class"):
-            await client.validate_workflow_nodes({
-                "1": {"class_type": "EcomCameraMotion", "inputs": {}},
-            })
+            await client.validate_workflow_nodes(
+                {
+                    "1": {"class_type": "EcomCameraMotion", "inputs": {}},
+                }
+            )
 
 
 @pytest.mark.asyncio
@@ -235,12 +239,16 @@ async def test_queue_prompt_connects_websocket_before_submitting_prompt(
 
     class FakeWS:
         def __init__(self) -> None:
-            self._messages = iter([
-                json.dumps({
-                    "type": "executing",
-                    "data": {"prompt_id": "ordered-prompt", "node": None},
-                })
-            ])
+            self._messages = iter(
+                [
+                    json.dumps(
+                        {
+                            "type": "executing",
+                            "data": {"prompt_id": "ordered-prompt", "node": None},
+                        }
+                    )
+                ]
+            )
 
         async def __aenter__(self) -> FakeWS:
             return self
@@ -351,7 +359,6 @@ async def test_wait_for_completion_handles_progress_and_execution_error(
         await client.wait_for_completion("p2")
 
 
-
 def test_visual_workflows_use_the_repository_brand_prompt_node(
     workflows_dir: Path,
 ) -> None:
@@ -384,14 +391,10 @@ def test_still_to_video_workflow_uses_camera_motion_and_video_export(
     ]
     assert len(camera_nodes) == 1
     camera_id, _ = camera_nodes[0]
-    video_nodes = [
-        node for node in workflow.values()
-        if node["class_type"] == "VHS_VideoCombine"
-    ]
+    video_nodes = [node for node in workflow.values() if node["class_type"] == "VHS_VideoCombine"]
     assert len(video_nodes) == 1
     assert video_nodes[0]["inputs"]["images"] == [camera_id, 0]
     assert video_nodes[0]["inputs"]["format"] == "video/h264-mp4"
-
 
 
 @pytest.mark.asyncio
@@ -500,7 +503,9 @@ async def test_avatar_workflow_preserves_static_avatar_and_mask_inputs(
     assert "4" not in workflow  # Removed unused/unconnected garment-alpha input.
     assert workflow["9"]["class_type"] == "IPAdapterAdvanced"
     assert workflow["9"]["inputs"]["ipadapter"] == ["20", 0]
+    assert workflow["9"]["inputs"]["clip_vision"] == ["21", 0]
     assert workflow["9"]["inputs"]["attn_mask"] == ["5", 1]
+    assert workflow["21"]["class_type"] == "CLIPVisionLoader"
 
 
 @pytest.mark.asyncio
@@ -541,12 +546,91 @@ async def test_download_outputs_rejects_path_traversal(tmp_path: Path) -> None:
     client = ComfyClient(mock=False)
     history = {
         "outputs": {
-            "17": {
-                "images": [
-                    {"filename": "../outside.png", "subfolder": "", "type": "output"}
-                ]
-            }
+            "17": {"images": [{"filename": "../outside.png", "subfolder": "", "type": "output"}]}
         }
     }
     with pytest.raises(ComfyClientError, match="unsafe ComfyUI output filename"):
         await client.download_outputs(history, tmp_path / "downloads")
+
+
+def test_load_workflow_rejects_missing_links_self_links_and_cycles(tmp_path: Path) -> None:
+    import json
+
+    from ecom_comfy.comfy_client import ComfyClientError
+
+    dangling = tmp_path / "dangling.json"
+    dangling.write_text(
+        json.dumps({"1": {"class_type": "SaveImage", "inputs": {"images": ["99", 0]}}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ComfyClientError, match="missing node '99'"):
+        load_workflow(dangling)
+
+    self_ref = tmp_path / "self.json"
+    self_ref.write_text(
+        json.dumps({"1": {"class_type": "SaveImage", "inputs": {"images": ["1", 0]}}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ComfyClientError, match="self-reference"):
+        load_workflow(self_ref)
+
+    cyclic = tmp_path / "cycle.json"
+    cyclic.write_text(
+        json.dumps(
+            {
+                "1": {"class_type": "NodeA", "inputs": {"x": ["2", 0]}},
+                "2": {"class_type": "NodeB", "inputs": {"y": ["1", 0]}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ComfyClientError, match="cycle"):
+        load_workflow(cyclic)
+
+
+def test_patch_workflow_patches_untagged_positive_prompt_titles() -> None:
+    generic = {
+        "1": {
+            "class_type": "CLIPTextEncode",
+            "inputs": {"text": "old text"},
+            "_meta": {"title": "Positive Prompt"},
+        },
+        "2": {
+            "class_type": "CLIPTextEncode",
+            "inputs": {"text": "blurry"},
+            "_meta": {"title": "Negative Prompt"},
+        },
+    }
+    patched = patch_workflow(
+        generic,
+        input_image_name="img.png",
+        prompt="linen blazer",
+        seed=7,
+        negative_prompt="bad hands",
+    )
+    assert "linen blazer" in patched["1"]["inputs"]["text"]
+    assert patched["2"]["inputs"]["text"] == "bad hands"
+
+
+@pytest.mark.asyncio
+async def test_download_outputs_disambiguates_duplicate_filenames(tmp_path: Path) -> None:
+    import httpx
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=f"bytes:{request.url.params['subfolder']}".encode())
+
+    transport = httpx.MockTransport(handler)
+    async with httpx.AsyncClient(base_url="http://comfy.local", transport=transport) as http:
+        client = ComfyClient(base_url="http://comfy.local", mock=False, http_client=http)
+        history = {
+            "outputs": {
+                "10": {"images": [{"filename": "img.png", "subfolder": "a", "type": "output"}]},
+                "11": {"images": [{"filename": "img.png", "subfolder": "b", "type": "output"}]},
+            }
+        }
+        downloaded = await client.download_outputs(history, tmp_path / "downloads")
+
+    assert len(downloaded) == 2
+    assert len({p.name for p in downloaded}) == 2
+    assert downloaded[0].read_bytes() == b"bytes:a"
+    assert downloaded[1].read_bytes() == b"bytes:b"

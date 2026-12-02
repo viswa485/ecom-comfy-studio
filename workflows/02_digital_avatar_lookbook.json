@@ -81,6 +81,10 @@
         "20",
         0
       ],
+      "clip_vision": [
+        "21",
+        0
+      ],
       "image": [
         "2",
         0
@@ -280,6 +284,15 @@
     },
     "_meta": {
       "title": "Load SDXL IP-Adapter Plus Weights"
+    }
+  },
+  "21": {
+    "class_type": "CLIPVisionLoader",
+    "inputs": {
+      "clip_name": "CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors"
+    },
+    "_meta": {
+      "title": "Load CLIP Vision Encoder for IP-Adapter Plus"
     }
   }
 }

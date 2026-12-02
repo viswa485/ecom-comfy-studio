@@ -95,8 +95,7 @@ def test_live_workflow_contracts_match_upstream_node_classes(repo_root: Path) ->
         assert config["node_class"] in node_types
         assert "SaveImage" in node_types
         segmentation_nodes = [
-            node for node in workflow.values()
-            if node["class_type"] == config["node_class"]
+            node for node in workflow.values() if node["class_type"] == config["node_class"]
         ]
         assert len(segmentation_nodes) == 1
         segmentation_node = segmentation_nodes[0]
@@ -115,15 +114,17 @@ def test_benchmark_report_markdown_handles_no_winner(tmp_path: Path) -> None:
         "dataset": {"sample_count": 1},
         "comfyui": {},
         "benchmark": {"comparison_balanced": False},
-        "models": [{
-            "display_name": "Example",
-            "successful_samples": 0,
-            "mean_iou": None,
-            "mean_dice": None,
-            "mean_boundary_f1": None,
-            "median_end_to_end_seconds": None,
-            "max_sampled_vram_delta_mb": None,
-        }],
+        "models": [
+            {
+                "display_name": "Example",
+                "successful_samples": 0,
+                "mean_iou": None,
+                "mean_dice": None,
+                "mean_boundary_f1": None,
+                "median_end_to_end_seconds": None,
+                "max_sampled_vram_delta_mb": None,
+            }
+        ],
     }
     path = write_benchmark_markdown(report, tmp_path / "report.md")
     assert path.is_file()

@@ -48,29 +48,42 @@ def test_unknown_missing_revoked_or_out_of_scope_consent_fails_closed(
     tmp_path: Path,
 ) -> None:
     registry = write_registry(tmp_path / "registry.json")
-    assert verify_consent(
-        "UNKNOWN", registry_path=registry, sku_id="SKU-001", purpose="campaign_image"
-    ).verified is False
-    assert verify_consent(
-        "CONSENT-001", registry_path=None, sku_id="SKU-001", purpose="campaign_image"
-    ).reason == "registry_not_supplied"
-    assert verify_consent(
-        "CONSENT-001", registry_path=registry, sku_id="SKU-999", purpose="campaign_image"
-    ).reason == "sku_not_authorized"
-    assert verify_consent(
-        "CONSENT-001", registry_path=registry, sku_id="SKU-001", purpose="video_generation"
-    ).reason == "purpose_not_authorized"
+    assert (
+        verify_consent(
+            "UNKNOWN", registry_path=registry, sku_id="SKU-001", purpose="campaign_image"
+        ).verified
+        is False
+    )
+    assert (
+        verify_consent(
+            "CONSENT-001", registry_path=None, sku_id="SKU-001", purpose="campaign_image"
+        ).reason
+        == "registry_not_supplied"
+    )
+    assert (
+        verify_consent(
+            "CONSENT-001", registry_path=registry, sku_id="SKU-999", purpose="campaign_image"
+        ).reason
+        == "sku_not_authorized"
+    )
+    assert (
+        verify_consent(
+            "CONSENT-001", registry_path=registry, sku_id="SKU-001", purpose="video_generation"
+        ).reason
+        == "purpose_not_authorized"
+    )
 
     revoked = write_registry(tmp_path / "revoked.json", status="revoked")
-    assert verify_consent(
-        "CONSENT-001", registry_path=revoked, sku_id="SKU-001", purpose="campaign_image"
-    ).reason == "consent_status_revoked"
+    assert (
+        verify_consent(
+            "CONSENT-001", registry_path=revoked, sku_id="SKU-001", purpose="campaign_image"
+        ).reason
+        == "consent_status_revoked"
+    )
 
 
 def test_expired_and_malformed_registry_fail_closed(tmp_path: Path) -> None:
-    expired = write_registry(
-        tmp_path / "expired.json", expires_at="2026-11-30T00:00:00Z"
-    )
+    expired = write_registry(tmp_path / "expired.json", expires_at="2026-11-30T00:00:00Z")
     result = verify_consent(
         "CONSENT-001",
         registry_path=expired,
@@ -83,9 +96,12 @@ def test_expired_and_malformed_registry_fail_closed(tmp_path: Path) -> None:
 
     malformed = tmp_path / "malformed.json"
     malformed.write_text("{not-json", encoding="utf-8")
-    assert verify_consent(
-        "CONSENT-001", registry_path=malformed, sku_id="SKU-001", purpose="campaign_image"
-    ).reason == "registry_invalid"
+    assert (
+        verify_consent(
+            "CONSENT-001", registry_path=malformed, sku_id="SKU-001", purpose="campaign_image"
+        ).reason
+        == "registry_invalid"
+    )
 
 
 def test_duplicate_ids_are_ambiguous_and_rejected(tmp_path: Path) -> None:
@@ -105,9 +121,12 @@ def test_duplicate_ids_are_ambiguous_and_rejected(tmp_path: Path) -> None:
         json.dumps({"schema_version": "1.0", "records": [record, record]}),
         encoding="utf-8",
     )
-    assert verify_consent(
-        "CONSENT-001", registry_path=path, sku_id="SKU-001", purpose="campaign_image"
-    ).reason == "duplicate_consent_records"
+    assert (
+        verify_consent(
+            "CONSENT-001", registry_path=path, sku_id="SKU-001", purpose="campaign_image"
+        ).reason
+        == "duplicate_consent_records"
+    )
 
 
 def test_workflow_purpose_is_explicit() -> None:

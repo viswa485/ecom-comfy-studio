@@ -25,7 +25,7 @@ The two still-image graphs use `EcomBrandPrompt`; the motion graph uses `EcomCam
 | --- | --- | --- |
 | `BiRefNetRMBG` | Campaign relocation + benchmark | Upstream-verified node class and input contract from ComfyUI-RMBG; outputs the garment/foreground mask used by downstream nodes |
 | `CannyEdgePreprocessor`, `OpenposePreprocessor` | Campaign, avatar | [comfyui_controlnet_aux](https://github.com/Fannovel16/comfyui_controlnet_aux) |
-| `IPAdapterModelLoader`, `IPAdapterAdvanced` | Avatar lookbook | [ComfyUI_IPAdapter_plus](https://github.com/cubiq/ComfyUI_IPAdapter_plus) — maintenance-only upstream; pin a known working commit or replace this dependency before relying on the avatar graph |
+| `IPAdapterModelLoader`, `IPAdapterAdvanced` | Avatar lookbook | [ComfyUI_IPAdapter_plus](https://github.com/cubiq/ComfyUI_IPAdapter_plus) — maintenance-only upstream; pin a known working commit or replace this dependency before relying on the avatar graph; paired with core `CLIPVisionLoader` |
 | `VHS_VideoCombine` | Motion from stills | [ComfyUI-VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite) |
 
 Other graph classes are expected to come from ComfyUI core. Verify the exact node list in the target installation; node names and input schemas can change across releases.
@@ -39,6 +39,7 @@ Other graph classes are expected to come from ComfyUI core. Verify the exact nod
 | `controlnet-canny-sdxl-1.0.safetensors` | Campaign relocation | SDXL Canny ControlNet |
 | `controlnet-openpose-sdxl-1.0.safetensors` | Avatar lookbook | SDXL OpenPose ControlNet |
 | `ip-adapter-plus_sdxl_vit-h.safetensors` | Avatar lookbook | SDXL IP-Adapter Plus |
+| `CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors` | Avatar lookbook | CLIP Vision encoder (`CLIPVisionLoader`) |
 | `4x-UltraSharp.pth` | Campaign and avatar | Upscale model |
 | `1038lab/BiRefNet` (`BiRefNet-general`) | Campaign relocation + benchmark | BiRefNet model repository used by the upstream `BiRefNetRMBG` adapter |
 | `1038lab/segformer_clothes` | Segmentation benchmark | SegFormer clothing parser loaded by `ClothesSegment` |

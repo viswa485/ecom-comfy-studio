@@ -3,11 +3,25 @@ name: Python CI
 on:
   push:
     paths:
-      - "ecom-comfy-studio/**"
+      - "src/**"
+      - "tests/**"
+      - "custom_nodes/**"
+      - "workflows/**"
+      - "scripts/**"
+      - "data/**"
+      - "Makefile"
+      - "pyproject.toml"
       - ".github/workflows/ci.yml"
   pull_request:
     paths:
-      - "ecom-comfy-studio/**"
+      - "src/**"
+      - "tests/**"
+      - "custom_nodes/**"
+      - "workflows/**"
+      - "scripts/**"
+      - "data/**"
+      - "Makefile"
+      - "pyproject.toml"
       - ".github/workflows/ci.yml"
 
 permissions:
@@ -20,9 +34,6 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.12", "3.13"]
-    defaults:
-      run:
-        working-directory: ecom-comfy-studio
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -44,11 +55,19 @@ jobs:
         run: |
           ecom-comfy --help
           ecom-comfy run --help
+          ecom-comfy report --help
+          ecom-comfy review-asset --help
+          ecom-comfy verify-approval --help
           ecom-comfy benchmark-segmentation --help
           ecom-comfy refine-mask --help
 
-      - name: Lint
-        run: ruff check src tests custom_nodes
+      - name: Lint and check formatting
+        run: |
+          ruff check src tests custom_nodes scripts
+          ruff format --check src tests custom_nodes scripts
+
+      - name: Type check
+        run: mypy
 
       - name: Verify installed dependency consistency
         run: python -m pip check
@@ -58,20 +77,35 @@ jobs:
 
       - name: Validate sample catalog and workflow inputs
         run: |
-          ecom-comfy run --dry-run             --csv data/catalog_sample.csv             --workflows-dir workflows             --require-consent             --consent-registry data/consent_registry.demo.json
+          ecom-comfy run --dry-run \
+            --csv data/catalog_sample.csv \
+            --workflows-dir workflows \
+            --require-consent \
+            --consent-registry data/consent_registry.demo.json
 
-      - name: Execute deterministic mock batch
+      - name: Execute deterministic mock batch and HTML report
         run: |
-          ecom-comfy run             --csv data/catalog_sample.csv             --workflows-dir workflows             --output-dir outputs/demo             --mock             --require-consent             --consent-registry data/consent_registry.demo.json             --lighting golden_hour             --seed 42
+          ecom-comfy run \
+            --csv data/catalog_sample.csv \
+            --workflows-dir workflows \
+            --output-dir outputs/demo \
+            --mock \
+            --require-consent \
+            --consent-registry data/consent_registry.demo.json \
+            --lighting golden_hour \
+            --seed 42 \
+            --html-report outputs/demo/batch_report.html
 
       - name: Render screenshot from the run summary
         run: |
-          python scripts/render_mock_run_screenshot.py             outputs/demo/batch_summary.json             docs/screenshots/mock-run-report.png
+          python scripts/render_mock_run_screenshot.py \
+            outputs/demo/batch_summary.json \
+            docs/screenshots/mock-run-report.png
 
       - name: Upload mock-run screenshot
         uses: actions/upload-artifact@v4
         with:
           name: ecom-comfy-studio-demo-screenshot
-          path: ecom-comfy-studio/docs/screenshots/mock-run-report.png
+          path: docs/screenshots/mock-run-report.png
           if-no-files-found: error
           retention-days: 30

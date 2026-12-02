@@ -9,7 +9,7 @@ import logging
 import os
 import time
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 from PIL import Image
@@ -28,6 +28,7 @@ from ecom_comfy.provenance import (
     write_provenance_manifest,
 )
 from ecom_comfy.qa_gate import QAThresholds, evaluate_asset, write_qa_report
+from ecom_comfy.report import render_batch_html_report
 from ecom_comfy.segmentation import (
     MODEL_CONFIGS,
     load_binary_mask,
@@ -120,9 +121,7 @@ def load_catalog_csv(csv_path: Path) -> list[CatalogItem]:
 
         missing = REQUIRED_CSV_COLUMNS - set(reader.fieldnames)
         if missing:
-            raise ValueError(
-                f"Catalog CSV missing required columns: {', '.join(sorted(missing))}"
-            )
+            raise ValueError(f"Catalog CSV missing required columns: {', '.join(sorted(missing))}")
 
         items: list[CatalogItem] = []
         for row in reader:
@@ -180,12 +179,15 @@ def discover_workflows(
     return matched
 
 
-def _workflow_auxiliary_input_names(workflow_path: Path) -> set[str]:
+def _workflow_auxiliary_input_names(
+    workflow_path: Path,
+    workflow: dict[str, Any] | None = None,
+) -> set[str]:
     """Return static LoadImage filenames other than the main catalog image."""
-    workflow = load_workflow(workflow_path)
+    loaded = workflow if workflow is not None else load_workflow(workflow_path)
     return {
         str(node.get("inputs", {}).get("image"))
-        for node in workflow.values()
+        for node in loaded.values()
         if node.get("class_type") == "LoadImage"
         and isinstance(node.get("inputs", {}).get("image"), str)
         and node.get("_meta", {}).get("ecom_param") != "input_image"
@@ -217,9 +219,7 @@ def validate_batch_inputs(
             if not (segmentation_mask_dir / f"{item.sku_id}.png").is_file()
         ]
         if missing_masks:
-            raise FileNotFoundError(
-                "Missing segmentation mask(s): " + ", ".join(missing_masks)
-            )
+            raise FileNotFoundError("Missing segmentation mask(s): " + ", ".join(missing_masks))
         invalid_masks: list[str] = []
         for item in catalog_items:
             mask_path = segmentation_mask_dir / f"{item.sku_id}.png"
@@ -239,9 +239,7 @@ def validate_batch_inputs(
             except (OSError, ValueError) as exc:
                 invalid_masks.append(f"{item.sku_id} ({mask_path}: {exc})")
         if invalid_masks:
-            raise ValueError(
-                "Invalid segmentation mask(s): " + "; ".join(invalid_masks)
-            )
+            raise ValueError("Invalid segmentation mask(s): " + "; ".join(invalid_masks))
 
     missing_images = [
         f"{item.sku_id} ({item.studio_image_path})"
@@ -249,9 +247,7 @@ def validate_batch_inputs(
         if not item.studio_image_path.is_file()
     ]
     if missing_images:
-        raise FileNotFoundError(
-            f"Missing studio image file(s): {', '.join(missing_images)}"
-        )
+        raise FileNotFoundError(f"Missing studio image file(s): {', '.join(missing_images)}")
 
     invalid_images: list[str] = []
     for item in catalog_items:
@@ -261,12 +257,9 @@ def validate_batch_inputs(
         except (OSError, ValueError) as exc:
             invalid_images.append(f"{item.sku_id} ({item.studio_image_path}: {exc})")
     if invalid_images:
-        raise ValueError(
-            "Invalid studio image file(s): " + "; ".join(invalid_images)
-        )
+        raise ValueError("Invalid studio image file(s): " + "; ".join(invalid_images))
 
-    for wf_path in workflow_paths:
-        load_workflow(wf_path)
+    loaded_workflows = {wf_path: load_workflow(wf_path) for wf_path in workflow_paths}
 
     if workflow_inputs_dir is not None:
         if not workflow_inputs_dir.is_dir():
@@ -277,15 +270,13 @@ def validate_batch_inputs(
         invalid_auxiliary: list[str] = []
         for item in catalog_items:
             for wf_path in workflow_paths:
-                for filename in _workflow_auxiliary_input_names(wf_path):
+                for filename in _workflow_auxiliary_input_names(wf_path, loaded_workflows[wf_path]):
                     if Path(filename).name != filename or filename in {"", ".", ".."}:
                         invalid_auxiliary.append(
                             f"{item.sku_id}/{wf_path.stem}: unsafe filename {filename!r}"
                         )
                         continue
-                    auxiliary_path = (
-                        workflow_inputs_dir / item.sku_id / wf_path.stem / filename
-                    )
+                    auxiliary_path = workflow_inputs_dir / item.sku_id / wf_path.stem / filename
                     if not auxiliary_path.is_file():
                         missing_auxiliary.append(str(auxiliary_path))
                         continue
@@ -321,9 +312,7 @@ def validate_batch_inputs(
                 if not result.verified:
                     unverified.append(f"{item.sku_id}/{wf_path.stem} ({result.reason})")
         if unverified:
-            raise ValueError(
-                "Consent verification failed for: " + "; ".join(unverified)
-            )
+            raise ValueError("Consent verification failed for: " + "; ".join(unverified))
 
     return catalog_items, workflow_paths
 
@@ -363,9 +352,10 @@ async def run_batch_async(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     semaphore = asyncio.Semaphore(max(1, concurrency))
-    asset_summaries: list[BatchAssetSummary] = []
-    job_errors: list[BatchErrorSummary] = []
+    indexed_assets: list[tuple[int, list[BatchAssetSummary]]] = []
+    indexed_errors: list[tuple[int, BatchErrorSummary]] = []
     total_jobs = len(catalog_items) * len(workflow_paths)
+    loaded_workflows = {wf_path: load_workflow(wf_path) for wf_path in workflow_paths}
 
     async with ComfyClient(base_url=comfy_url, mock=mock) as client:
         runtime_stats = await client.health_check()
@@ -375,7 +365,7 @@ async def run_batch_async(
         # Fail before uploading or queuing any SKU if the target ComfyUI instance
         # does not have every node class referenced by the selected graphs.
         for workflow_path in workflow_paths:
-            await client.validate_workflow_nodes(load_workflow(workflow_path))
+            await client.validate_workflow_nodes(loaded_workflows[workflow_path])
 
         with Progress(
             SpinnerColumn(),
@@ -402,13 +392,18 @@ async def run_batch_async(
                     )
                     segmentation_mask_path = (
                         segmentation_mask_dir / f"{item.sku_id}.png"
-                        if segmentation_mask_dir is not None else None
+                        if segmentation_mask_dir is not None
+                        else None
+                    )
+                    auxiliary_names = _workflow_auxiliary_input_names(
+                        wf_path, loaded_workflows[wf_path]
                     )
                     max_attempts = max(1, 1 + max_retries)
                     try:
                         final_exec = None
                         final_reports = []
                         attempts_used = 0
+                        previous_outputs: list[Path] = []
 
                         for attempt in range(1, max_attempts + 1):
                             attempts_used = attempt
@@ -429,7 +424,7 @@ async def run_batch_async(
                                             / wf_path.stem
                                             / filename
                                         )
-                                        for filename in _workflow_auxiliary_input_names(wf_path)
+                                        for filename in auxiliary_names
                                     }
                                     if workflow_inputs_dir is not None
                                     else None
@@ -439,6 +434,10 @@ async def run_batch_async(
                                 raise RuntimeError(
                                     "ComfyUI execution completed without producing output files"
                                 )
+                            for stale_path in previous_outputs:
+                                if stale_path not in exec_res.output_files and stale_path.is_file():
+                                    stale_path.unlink(missing_ok=True)
+                            previous_outputs = list(exec_res.output_files)
                             reports = [
                                 evaluate_asset(
                                     sku_id=item.sku_id,
@@ -468,6 +467,12 @@ async def run_batch_async(
                             raise RuntimeError(
                                 "Workflow produced no QA-evaluable assets after execution"
                             )
+                        try:
+                            consent_purpose = workflow_consent_purpose(wf_path.stem)
+                        except ValueError:
+                            if require_consent:
+                                raise
+                            consent_purpose = "custom_workflow"
                         results: list[BatchAssetSummary] = []
                         for asset_path, qa_report in zip(
                             final_exec.output_files, final_reports, strict=True
@@ -483,7 +488,7 @@ async def run_batch_async(
                                 output_asset_path=asset_path,
                                 qa_report=qa_report,
                                 consent_registry_path=consent_registry_path,
-                                consent_purpose=workflow_consent_purpose(wf_path.stem),
+                                consent_purpose=consent_purpose,
                                 comfyui_version=comfyui_version,
                                 segmentation_mask_path=segmentation_mask_path,
                                 segmentation_model=(
@@ -526,11 +531,14 @@ async def run_batch_async(
                         logger.exception(
                             "Job failed for SKU=%s workflow=%s", item.sku_id, wf_path.stem
                         )
-                        job_errors.append(
-                            BatchErrorSummary(
-                                sku_id=item.sku_id,
-                                workflow_name=wf_path.stem,
-                                error=str(exc),
+                        indexed_errors.append(
+                            (
+                                idx,
+                                BatchErrorSummary(
+                                    sku_id=item.sku_id,
+                                    workflow_name=wf_path.stem,
+                                    error=str(exc),
+                                ),
                             )
                         )
                         return []
@@ -551,7 +559,8 @@ async def run_batch_async(
                         if job is None:
                             return
                         chunk = await _process_job(*job)
-                        asset_summaries.extend(chunk)
+                        if chunk:
+                            indexed_assets.append((job[0], chunk))
                     finally:
                         job_queue.task_done()
 
@@ -568,6 +577,11 @@ async def run_batch_async(
             await job_queue.join()
             await asyncio.gather(*workers)
 
+    asset_summaries = [
+        entry for _, chunk in sorted(indexed_assets, key=lambda pair: pair[0]) for entry in chunk
+    ]
+    job_errors = [err for _, err in sorted(indexed_errors, key=lambda pair: pair[0])]
+
     counts = {d.value: 0 for d in QADecision}
     for entry in asset_summaries:
         counts[entry.qa_decision.value] += 1
@@ -582,7 +596,8 @@ async def run_batch_async(
         failed_jobs=len(job_errors),
         duration_seconds=round(elapsed_seconds, 3),
         jobs_per_minute=round(total_jobs / (elapsed_seconds / 60.0), 2)
-        if elapsed_seconds > 0 else 0.0,
+        if elapsed_seconds > 0
+        else 0.0,
         counts_by_decision=counts,
         assets=asset_summaries,
         errors=job_errors,
@@ -630,6 +645,10 @@ def _render_summary_table(summary: BatchRunSummary) -> None:
         f"HUMAN_REVIEW={summary.counts_by_decision['HUMAN_REVIEW']}, "
         f"FAILED={summary.failed_jobs}]"
     )
+    if summary.errors:
+        console.print("[red]Failed jobs:[/red]")
+        for err in summary.errors:
+            console.print(f"  - {err.sku_id} / {err.workflow_name}: {err.error}")
 
 
 @app.command()
@@ -732,10 +751,18 @@ def run(
         float,
         typer.Option("--ssim-pass-min", help="Minimum masked garment SSIM for PASS."),
     ] = 0.85,
+    ssim_retry_min: Annotated[
+        float,
+        typer.Option("--ssim-retry-min", help="Minimum masked garment SSIM for RETRY."),
+    ] = 0.65,
     color_delta_pass_max: Annotated[
         float,
         typer.Option("--color-delta-pass-max", help="Maximum garment color delta for PASS."),
     ] = 0.15,
+    color_delta_retry_max: Annotated[
+        float,
+        typer.Option("--color-delta-retry-max", help="Maximum garment color delta for RETRY."),
+    ] = 0.30,
     sharpness_ratio_retry_min: Annotated[
         float,
         typer.Option(
@@ -750,6 +777,13 @@ def run(
             help="Sharpness ratio below this level requires human review.",
         ),
     ] = 0.25,
+    html_report: Annotated[
+        Path | None,
+        typer.Option(
+            "--html-report",
+            help="Optional path to write a static offline HTML QA and review report.",
+        ),
+    ] = None,
     log_level: Annotated[
         str,
         typer.Option("--log-level", help="Logging verbosity (DEBUG, INFO, WARNING, ERROR)."),
@@ -779,7 +813,9 @@ def run(
 
     thresholds = QAThresholds(
         ssim_pass_min=ssim_pass_min,
+        ssim_retry_min=ssim_retry_min,
         color_delta_pass_max=color_delta_pass_max,
+        color_delta_retry_max=color_delta_retry_max,
         sharpness_ratio_retry_min=sharpness_ratio_retry_min,
         sharpness_ratio_review_min=sharpness_ratio_review_min,
     )
@@ -805,8 +841,32 @@ def run(
         )
     )
     _render_summary_table(summary)
+    if html_report is not None:
+        report_path = render_batch_html_report(output_dir / "batch_summary.json", html_report)
+        console.print(f"HTML review report: {report_path}")
     if summary.failed_jobs > 0:
         raise typer.Exit(code=1)
+
+
+@app.command("report")
+def report_command(
+    summary_path: Annotated[
+        Path,
+        typer.Option("--summary", help="Path to batch_summary.json."),
+    ] = Path("outputs/batch_summary.json"),
+    output_html: Annotated[
+        Path | None,
+        typer.Option(
+            "--output",
+            "-o",
+            help="Destination HTML path (defaults to batch_report.html next to summary).",
+        ),
+    ] = None,
+) -> None:
+    """Render a static offline HTML QA and review report from a batch summary."""
+    destination = output_html or summary_path.with_name("batch_report.html")
+    written = render_batch_html_report(summary_path, destination)
+    console.print(f"HTML review report written to: {written}")
 
 
 def _reviewer_signing_key(reviewer_id: str, keys_env: str) -> bytes:
@@ -824,9 +884,7 @@ def _reviewer_signing_key(reviewer_id: str, keys_env: str) -> bytes:
         raise typer.BadParameter(f"{keys_env!r} must contain a JSON object")
     secret = key_mapping.get(reviewer_id)
     if not isinstance(secret, str) or not secret:
-        raise typer.BadParameter(
-            f"No signing key is configured for reviewer id {reviewer_id!r}"
-        )
+        raise typer.BadParameter(f"No signing key is configured for reviewer id {reviewer_id!r}")
     signing_key = secret.encode("utf-8")
     if len(signing_key) < 32:
         raise typer.BadParameter(
@@ -874,8 +932,7 @@ def review_asset(
         signing_key=signing_key,
     )
     console.print(
-        f"Review recorded: [bold]{manifest.release_status}[/bold] "
-        f"for asset {manifest.asset_id}"
+        f"Review recorded: [bold]{manifest.release_status}[/bold] for asset {manifest.asset_id}"
     )
 
 
@@ -973,9 +1030,7 @@ def benchmark_segmentation(
             model_ids=selected,
         )
     )
-    markdown_path = write_benchmark_markdown(
-        report, output_dir / "segmentation-benchmark.md"
-    )
+    markdown_path = write_benchmark_markdown(report, output_dir / "segmentation-benchmark.md")
     console.print(f"Benchmark JSON: {output_dir / 'segmentation-benchmark.json'}")
     console.print(f"Benchmark CSV: {output_dir / 'segmentation-benchmark.csv'}")
     console.print(f"Summary: {markdown_path}")

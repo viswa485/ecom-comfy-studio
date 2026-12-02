@@ -39,15 +39,11 @@ class QAThresholds(BaseModel):
         if self.color_delta_pass_max > self.color_delta_retry_max:
             raise ValueError("color_delta_pass_max must be <= color_delta_retry_max")
         if self.sharpness_ratio_review_min > self.sharpness_ratio_retry_min:
-            raise ValueError(
-                "sharpness_ratio_review_min must be <= sharpness_ratio_retry_min"
-            )
+            raise ValueError("sharpness_ratio_review_min must be <= sharpness_ratio_retry_min")
         if self.min_mask_coverage >= self.max_mask_coverage:
             raise ValueError("min_mask_coverage must be < max_mask_coverage")
         if self.max_aspect_ratio_delta > self.severe_aspect_ratio_delta:
-            raise ValueError(
-                "max_aspect_ratio_delta must be <= severe_aspect_ratio_delta"
-            )
+            raise ValueError("max_aspect_ratio_delta must be <= severe_aspect_ratio_delta")
         return self
 
 
@@ -154,9 +150,7 @@ def compute_masked_ssim(
     """Compute Wang et al. Gaussian-windowed SSIM averaged over the garment mask."""
     ref_h, ref_w = reference_rgb.shape[:2]
     if generated_rgb.shape[:2] != (ref_h, ref_w):
-        generated_rgb = cv2.resize(
-            generated_rgb, (ref_w, ref_h), interpolation=cv2.INTER_AREA
-        )
+        generated_rgb = cv2.resize(generated_rgb, (ref_w, ref_h), interpolation=cv2.INTER_AREA)
 
     ref_gray = cv2.cvtColor(reference_rgb, cv2.COLOR_RGB2GRAY).astype(np.float64)
     gen_gray = cv2.cvtColor(generated_rgb, cv2.COLOR_RGB2GRAY).astype(np.float64)
@@ -192,9 +186,7 @@ def compute_masked_color_delta(
     """Compute smoothed HSV histogram Bhattacharyya distance (0=identical, 1=disjoint) on mask."""
     ref_h, ref_w = reference_rgb.shape[:2]
     if generated_rgb.shape[:2] != (ref_h, ref_w):
-        generated_rgb = cv2.resize(
-            generated_rgb, (ref_w, ref_h), interpolation=cv2.INTER_AREA
-        )
+        generated_rgb = cv2.resize(generated_rgb, (ref_w, ref_h), interpolation=cv2.INTER_AREA)
 
     ref_hsv = cv2.cvtColor(reference_rgb, cv2.COLOR_RGB2HSV)
     gen_hsv = cv2.cvtColor(generated_rgb, cv2.COLOR_RGB2HSV)
@@ -203,19 +195,19 @@ def compute_masked_color_delta(
     # Soft-binned HS and V histograms avoid brittle quantization jumps on minor lighting shifts
     ref_hs = cv2.calcHist([ref_hsv], [0, 1], mask_u8, [18, 16], [0, 180, 0, 256])
     gen_hs = cv2.calcHist([gen_hsv], [0, 1], mask_u8, [18, 16], [0, 180, 0, 256])
-    ref_hs = cv2.GaussianBlur(ref_hs, (3, 3), 0.7)
-    gen_hs = cv2.GaussianBlur(gen_hs, (3, 3), 0.7)
-    ref_hs /= np.maximum(ref_hs.sum(), 1e-12)
-    gen_hs /= np.maximum(gen_hs.sum(), 1e-12)
-    hs_delta = float(cv2.compareHist(ref_hs, gen_hs, cv2.HISTCMP_BHATTACHARYYA))
+    ref_hs_arr = np.asarray(cv2.GaussianBlur(ref_hs, (3, 3), 0.7), dtype=np.float32)
+    gen_hs_arr = np.asarray(cv2.GaussianBlur(gen_hs, (3, 3), 0.7), dtype=np.float32)
+    ref_hs_arr = ref_hs_arr / np.maximum(ref_hs_arr.sum(), 1e-12)
+    gen_hs_arr = gen_hs_arr / np.maximum(gen_hs_arr.sum(), 1e-12)
+    hs_delta = float(cv2.compareHist(ref_hs_arr, gen_hs_arr, cv2.HISTCMP_BHATTACHARYYA))
 
     ref_v = cv2.calcHist([ref_hsv], [2], mask_u8, [16], [0, 256])
     gen_v = cv2.calcHist([gen_hsv], [2], mask_u8, [16], [0, 256])
-    ref_v = cv2.GaussianBlur(ref_v, (3, 1), 0.7)
-    gen_v = cv2.GaussianBlur(gen_v, (3, 1), 0.7)
-    ref_v /= np.maximum(ref_v.sum(), 1e-12)
-    gen_v /= np.maximum(gen_v.sum(), 1e-12)
-    v_delta = float(cv2.compareHist(ref_v, gen_v, cv2.HISTCMP_BHATTACHARYYA))
+    ref_v_arr = np.asarray(cv2.GaussianBlur(ref_v, (3, 1), 0.7), dtype=np.float32)
+    gen_v_arr = np.asarray(cv2.GaussianBlur(gen_v, (3, 1), 0.7), dtype=np.float32)
+    ref_v_arr = ref_v_arr / np.maximum(ref_v_arr.sum(), 1e-12)
+    gen_v_arr = gen_v_arr / np.maximum(gen_v_arr.sum(), 1e-12)
+    v_delta = float(cv2.compareHist(ref_v_arr, gen_v_arr, cv2.HISTCMP_BHATTACHARYYA))
 
     return float(np.clip(0.75 * hs_delta + 0.25 * v_delta, 0.0, 1.0))
 
@@ -228,9 +220,7 @@ def compute_masked_sharpness_ratio(
     """Compute Laplacian-variance sharpness ratio (generated / reference) on garment mask."""
     ref_h, ref_w = reference_rgb.shape[:2]
     if generated_rgb.shape[:2] != (ref_h, ref_w):
-        generated_rgb = cv2.resize(
-            generated_rgb, (ref_w, ref_h), interpolation=cv2.INTER_AREA
-        )
+        generated_rgb = cv2.resize(generated_rgb, (ref_w, ref_h), interpolation=cv2.INTER_AREA)
 
     ref_gray = cv2.cvtColor(reference_rgb, cv2.COLOR_RGB2GRAY)
     gen_gray = cv2.cvtColor(generated_rgb, cv2.COLOR_RGB2GRAY)

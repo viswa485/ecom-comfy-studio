@@ -88,87 +88,94 @@ def verify_consent(
         raise ValueError("The verification clock must be timezone-aware")
 
     normalized_id = consent_id.strip()
-    base = {
-        "consent_id": normalized_id,
-        "sku_id": sku_id,
-        "purpose": purpose,
-        "checked_at": checked_at.astimezone(UTC),
-    }
+    checked_utc = checked_at.astimezone(UTC)
+
+    def _result(
+        verified: bool,
+        reason: str,
+        *,
+        record: ConsentRecord | None = None,
+        registry_sha256: str | None = None,
+    ) -> ConsentVerification:
+        return ConsentVerification(
+            verified=verified,
+            reason=reason,
+            consent_id=normalized_id,
+            sku_id=sku_id,
+            purpose=purpose,
+            status=record.status if record is not None else "unknown",
+            subject_ref=record.subject_ref if record is not None else None,
+            evidence_ref=record.evidence_ref if record is not None else None,
+            registry_sha256=registry_sha256,
+            checked_at=checked_utc,
+        )
 
     if not normalized_id:
-        return ConsentVerification(verified=False, reason="consent_id_missing", **base)
+        return _result(False, "consent_id_missing")
     if registry_path is None:
-        return ConsentVerification(verified=False, reason="registry_not_supplied", **base)
+        return _result(False, "registry_not_supplied")
     if not registry_path.is_file():
-        return ConsentVerification(verified=False, reason="registry_file_missing", **base)
+        return _result(False, "registry_file_missing")
 
     raw = registry_path.read_bytes()
     registry_hash = hashlib.sha256(raw).hexdigest()
     try:
         registry = ConsentRegistry.model_validate_json(raw)
     except ValueError:
-        return ConsentVerification(
-            verified=False,
-            reason="registry_invalid",
-            registry_sha256=registry_hash,
-            **base,
-        )
+        return _result(False, "registry_invalid", registry_sha256=registry_hash)
 
     matches = [
-        record for record in registry.records
+        record
+        for record in registry.records
         if record.consent_id.casefold() == normalized_id.casefold()
     ]
     if not matches:
-        return ConsentVerification(
-            verified=False,
-            reason="consent_record_not_found",
-            registry_sha256=registry_hash,
-            **base,
-        )
+        return _result(False, "consent_record_not_found", registry_sha256=registry_hash)
     if len(matches) != 1:
-        return ConsentVerification(
-            verified=False,
-            reason="duplicate_consent_records",
-            registry_sha256=registry_hash,
-            **base,
-        )
+        return _result(False, "duplicate_consent_records", registry_sha256=registry_hash)
 
     record = matches[0]
-    record_fields = {
-        "status": record.status,
-        "subject_ref": record.subject_ref,
-        "evidence_ref": record.evidence_ref,
-        "registry_sha256": registry_hash,
-    }
     if record.status != "granted":
-        return ConsentVerification(
-            verified=False, reason=f"consent_status_{record.status}", **base, **record_fields
+        return _result(
+            False,
+            f"consent_status_{record.status}",
+            record=record,
+            registry_sha256=registry_hash,
         )
     if purpose not in record.purposes:
-        return ConsentVerification(
-            verified=False, reason="purpose_not_authorized", **base, **record_fields
+        return _result(
+            False,
+            "purpose_not_authorized",
+            record=record,
+            registry_sha256=registry_hash,
         )
     if sku_id not in record.sku_ids and "*" not in record.sku_ids:
-        return ConsentVerification(
-            verified=False, reason="sku_not_authorized", **base, **record_fields
+        return _result(
+            False,
+            "sku_not_authorized",
+            record=record,
+            registry_sha256=registry_hash,
         )
 
     granted_at = record.granted_at.astimezone(UTC)
-    if granted_at > checked_at.astimezone(UTC):
-        return ConsentVerification(
-            verified=False, reason="consent_not_yet_valid", **base, **record_fields
+    if granted_at > checked_utc:
+        return _result(
+            False,
+            "consent_not_yet_valid",
+            record=record,
+            registry_sha256=registry_hash,
         )
-    if (
-        record.expires_at is not None
-        and record.expires_at.astimezone(UTC) <= checked_at.astimezone(UTC)
-    ):
-        return ConsentVerification(
-            verified=False, reason="consent_expired", **base, **record_fields
+    if record.expires_at is not None and record.expires_at.astimezone(UTC) <= checked_utc:
+        return _result(
+            False,
+            "consent_expired",
+            record=record,
+            registry_sha256=registry_hash,
         )
 
-    return ConsentVerification(
-        verified=True,
-        reason="verified_against_registry",
-        **base,
-        **record_fields,
+    return _result(
+        True,
+        "verified_against_registry",
+        record=record,
+        registry_sha256=registry_hash,
     )

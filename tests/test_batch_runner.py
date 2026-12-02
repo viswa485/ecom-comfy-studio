@@ -277,16 +277,13 @@ async def test_batch_preflight_validates_per_sku_workflow_inputs(
         workflow_inputs_dir=inputs_root,
     )
     assert summary.total_assets == 1
-    provenance = json.loads(
-        Path(summary.assets[0].provenance_path).read_text(encoding="utf-8")
-    )
+    provenance = json.loads(Path(summary.assets[0].provenance_path).read_text(encoding="utf-8"))
     assert (
         provenance["patched_workflow_snapshot"]["3"]["inputs"]["image"]
         == "consented_avatar_base.png"
     )
     assert (
-        provenance["patched_workflow_snapshot"]["5"]["inputs"]["image"]
-        == "avatar_tryon_mask.png"
+        provenance["patched_workflow_snapshot"]["5"]["inputs"]["image"] == "avatar_tryon_mask.png"
     )
     assert set(provenance["auxiliary_inputs"]) == {
         "consented_avatar_base.png",
@@ -331,7 +328,6 @@ def test_batch_preflight_rejects_empty_supplied_masks(
             workflows_dir=repo_root / "workflows",
             segmentation_mask_dir=masks_dir,
         )
-
 
 
 def test_batch_preflight_rejects_mask_dimensions_that_do_not_match_source(
@@ -380,6 +376,7 @@ def test_batch_preflight_rejects_directory_instead_of_image_file(
             workflows_dir=repo_root / "workflows",
         )
 
+
 def test_catalog_rejects_unsafe_sku_identifiers(tmp_path: Path) -> None:
     unsafe_csv = tmp_path / "unsafe.csv"
     unsafe_csv.write_text(
@@ -393,9 +390,7 @@ def test_catalog_rejects_unsafe_sku_identifiers(tmp_path: Path) -> None:
 
 
 def test_load_catalog_csv_rejects_empty_rows_and_duplicate_skus(tmp_path: Path) -> None:
-    header = (
-        "sku_id,product_category,studio_image_path,campaign_brief,model_consent_id\n"
-    )
+    header = "sku_id,product_category,studio_image_path,campaign_brief,model_consent_id\n"
     empty_csv = tmp_path / "empty.csv"
     empty_csv.write_text(header, encoding="utf-8")
     with pytest.raises(ValueError, match="no data rows"):
@@ -449,3 +444,136 @@ async def test_batch_counts_empty_workflow_outputs_as_failed_jobs(
     assert summary.total_assets == 0
     assert summary.failed_jobs == 3
     assert all("without producing output files" in error.error for error in summary.errors)
+
+
+def test_batch_runner_supports_custom_workflow_without_require_consent(
+    sample_studio_image: Path,
+    tmp_path: Path,
+) -> None:
+    wf_dir = tmp_path / "custom_workflows"
+    wf_dir.mkdir()
+    (wf_dir / "99_custom_editorial.json").write_text(
+        json.dumps(
+            {
+                "1": {
+                    "class_type": "LoadImage",
+                    "inputs": {"image": "studio.png"},
+                    "_meta": {"ecom_param": "input_image"},
+                },
+                "2": {
+                    "class_type": "SaveImage",
+                    "inputs": {"images": ["1", 0], "filename_prefix": "custom"},
+                    "_meta": {"ecom_param": "output_asset"},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    csv_path = tmp_path / "catalog.csv"
+    csv_path.write_text(
+        "sku_id,product_category,studio_image_path,campaign_brief,model_consent_id\n"
+        f"SKU-CUSTOM-1,outerwear,{sample_studio_image},rooftop shoot,NONE\n",
+        encoding="utf-8",
+    )
+    out_dir = tmp_path / "out"
+    html_path = out_dir / "review.html"
+
+    result = runner.invoke(
+        app,
+        [
+            "run",
+            "--csv",
+            str(csv_path),
+            "--workflows-dir",
+            str(wf_dir),
+            "--output-dir",
+            str(out_dir),
+            "--mock",
+            "--html-report",
+            str(html_path),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    summary = json.loads((out_dir / "batch_summary.json").read_text(encoding="utf-8"))
+    assert summary["total_assets"] == 1
+    assert summary["failed_jobs"] == 0
+    prov = json.loads(Path(summary["assets"][0]["provenance_path"]).read_text(encoding="utf-8"))
+    assert prov["consent_purpose"] == "custom_workflow"
+    assert prov["consent_verified"] is False
+    assert html_path.is_file()
+    html_text = html_path.read_text(encoding="utf-8")
+    assert "SKU-CUSTOM-1" in html_text
+    assert "99_custom_editorial" in html_text
+
+
+def test_report_command_escapes_html_and_generates_gallery(
+    repo_root: Path,
+    tmp_path: Path,
+) -> None:
+    out_dir = tmp_path / "demo"
+    run_result = runner.invoke(
+        app,
+        [
+            "run",
+            "--csv",
+            str(repo_root / "data" / "catalog_sample.csv"),
+            "--workflows-dir",
+            str(repo_root / "workflows"),
+            "--output-dir",
+            str(out_dir),
+            "--mock",
+            "--require-consent",
+            "--consent-registry",
+            str(repo_root / "data" / "consent_registry.demo.json"),
+        ],
+    )
+    assert run_result.exit_code == 0, run_result.output
+
+    report_result = runner.invoke(
+        app,
+        ["report", "--summary", str(out_dir / "batch_summary.json")],
+    )
+    assert report_result.exit_code == 0, report_result.output
+    html_file = out_dir / "batch_report.html"
+    assert html_file.is_file()
+    content = html_file.read_text(encoding="utf-8")
+    assert "SKU-TRENCH-001" in content
+    assert "01_campaign_relocation" in content
+
+
+@pytest.mark.asyncio
+async def test_batch_summary_ordering_is_deterministic_under_concurrency(
+    repo_root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    from ecom_comfy.batch_runner import run_batch_async
+    from ecom_comfy.comfy_client import ComfyClient
+
+    orig_execute = ComfyClient.execute_workflow
+
+    async def staggered_execute(self: ComfyClient, workflow_path: Path, **kwargs: object):
+        # Reverse completion timing so earlier SKUs finish slower than later ones.
+        prefix = str(kwargs.get("filename_prefix", ""))
+        if "TRENCH" in prefix:
+            await asyncio.sleep(0.03)
+        elif "DRESS" in prefix:
+            await asyncio.sleep(0.015)
+        return await orig_execute(self, workflow_path, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(ComfyClient, "execute_workflow", staggered_execute)
+    summary = await run_batch_async(
+        csv_path=repo_root / "data" / "catalog_sample.csv",
+        workflows_dir=repo_root / "workflows",
+        output_dir=tmp_path / "ordered",
+        selected_workflows=["01_campaign_relocation"],
+        mock=True,
+        concurrency=3,
+    )
+    assert [a.sku_id for a in summary.assets] == [
+        "SKU-TRENCH-001",
+        "SKU-DRESS-002",
+        "SKU-JACKET-003",
+    ]

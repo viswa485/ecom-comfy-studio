@@ -10,10 +10,7 @@ from pathlib import Path
 import numpy as np
 
 NODE_FILE = (
-    Path(__file__).resolve().parents[1]
-    / "custom_nodes"
-    / "ecom_studio_nodes"
-    / "__init__.py"
+    Path(__file__).resolve().parents[1] / "custom_nodes" / "ecom_studio_nodes" / "__init__.py"
 )
 SPEC = importlib.util.spec_from_file_location("ecom_studio_nodes", NODE_FILE)
 assert SPEC is not None and SPEC.loader is not None
@@ -51,9 +48,7 @@ def test_brand_prompt_composer_preserves_explicit_constraints() -> None:
 
 
 def test_sku_validator_rejects_path_like_identifier() -> None:
-    valid, report = nodes.EcomSKUValidator().validate(
-        "../unsafe", "outerwear", "street campaign"
-    )
+    valid, report = nodes.EcomSKUValidator().validate("../unsafe", "outerwear", "street campaign")
     assert valid is False
     assert "safe identifier" in report
 
@@ -63,29 +58,44 @@ def test_consent_registry_checks_status_sku_purpose_and_expiry() -> None:
     assert nodes.verify_registry_consent(
         _registry(), "DEMO-001", "SKU-001", "campaign_image", now=now
     ) == (True, "verified_against_registry")
-    assert nodes.verify_registry_consent(
-        _registry(), "DEMO-001", "SKU-002", "campaign_image", now=now
-    )[1] == "sku_not_authorized"
-    assert nodes.verify_registry_consent(
-        _registry(), "DEMO-001", "SKU-001", "video_generation", now=now
-    )[1] == "purpose_not_authorized"
-    assert nodes.verify_registry_consent(
-        _registry(status="revoked"), "DEMO-001", "SKU-001", "campaign_image", now=now
-    )[1] == "consent_not_granted"
-    assert nodes.verify_registry_consent(
-        _registry(expires_at="2026-11-30T00:00:00Z"),
-        "DEMO-001",
-        "SKU-001",
-        "campaign_image",
-        now=now,
-    )[1] == "consent_expired"
-    assert nodes.verify_registry_consent(
-        _registry(source=""),
-        "DEMO-001",
-        "SKU-001",
-        "campaign_image",
-        now=now,
-    )[1] == "consent_source_missing"
+    assert (
+        nodes.verify_registry_consent(
+            _registry(), "DEMO-001", "SKU-002", "campaign_image", now=now
+        )[1]
+        == "sku_not_authorized"
+    )
+    assert (
+        nodes.verify_registry_consent(
+            _registry(), "DEMO-001", "SKU-001", "video_generation", now=now
+        )[1]
+        == "purpose_not_authorized"
+    )
+    assert (
+        nodes.verify_registry_consent(
+            _registry(status="revoked"), "DEMO-001", "SKU-001", "campaign_image", now=now
+        )[1]
+        == "consent_not_granted"
+    )
+    assert (
+        nodes.verify_registry_consent(
+            _registry(expires_at="2026-11-30T00:00:00Z"),
+            "DEMO-001",
+            "SKU-001",
+            "campaign_image",
+            now=now,
+        )[1]
+        == "consent_expired"
+    )
+    assert (
+        nodes.verify_registry_consent(
+            _registry(source=""),
+            "DEMO-001",
+            "SKU-001",
+            "campaign_image",
+            now=now,
+        )[1]
+        == "consent_source_missing"
+    )
 
 
 def test_release_gate_requires_human_approval_even_after_automated_pass() -> None:
@@ -126,6 +136,8 @@ def test_camera_motion_creates_a_deterministic_frame_sequence() -> None:
     assert frames.shape == (5, 48, 64, 3)
     assert np.array_equal(frames[0], image)
     assert not np.array_equal(frames[-1], image)
+    assert float(frames.min()) >= 0.0
+    assert float(frames.max()) <= 1.0
 
 
 def test_camera_motion_rejects_unsafe_frame_counts() -> None:

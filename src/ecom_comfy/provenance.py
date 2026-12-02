@@ -122,8 +122,7 @@ def build_provenance_manifest(
     source_hash = compute_file_sha256(catalog_item.studio_image_path)
     output_hash = compute_file_sha256(output_asset_path)
     mask_hash = (
-        compute_file_sha256(segmentation_mask_path)
-        if segmentation_mask_path is not None else None
+        compute_file_sha256(segmentation_mask_path) if segmentation_mask_path is not None else None
     )
     if segmentation_mask_path is not None and not segmentation_model:
         raise ValueError("segmentation_model is required when a segmentation mask is supplied")
@@ -198,7 +197,6 @@ def write_provenance_manifest(manifest: ProvenanceManifest, output_path: Path) -
         encoding="utf-8",
     )
     return output_path
-
 
 
 def _approval_signature_payload(record: HumanApprovalRecord) -> bytes:
@@ -340,6 +338,7 @@ def verify_human_approval(
         payload = json.loads(manifest_path.read_text(encoding="utf-8"))
         manifest = ProvenanceManifest.model_validate(payload)
         record = manifest.approval_record
+        evidence_hash = _review_evidence_sha256(payload)
         if (
             record is None
             or record.decision != "approve"
@@ -348,17 +347,21 @@ def verify_human_approval(
             or not manifest.release_eligible
             or not manifest.consent_verified
             or manifest.qa_metrics.decision.value != "PASS"
-            or record.asset_id != manifest.asset_id
-            or record.output_asset_sha256 != manifest.output_asset_sha256
-            or record.manifest_sha256 != _review_evidence_sha256(payload)
             or not manifest.approval_history
             or manifest.approval_history[-1] != record
-            or record.previous_history_sha256
-            != _approval_history_sha256(
-                [item.model_dump(mode="json") for item in manifest.approval_history[:-1]]
-            )
         ):
             return False
+        for idx, hist_record in enumerate(manifest.approval_history):
+            expected_prev = _approval_history_sha256(
+                [item.model_dump(mode="json") for item in manifest.approval_history[:idx]]
+            )
+            if (
+                hist_record.asset_id != manifest.asset_id
+                or hist_record.output_asset_sha256 != manifest.output_asset_sha256
+                or hist_record.manifest_sha256 != evidence_hash
+                or hist_record.previous_history_sha256 != expected_prev
+            ):
+                return False
         asset_path = _manifest_asset_path(manifest_path, manifest)
         if not asset_path.is_file():
             return False

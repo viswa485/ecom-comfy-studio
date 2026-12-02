@@ -46,8 +46,7 @@ LIGHTING_PRESETS: dict[LightingPresetName, LightingPresetConfig] = {
     LightingPresetName.GOLDEN_HOUR: LightingPresetConfig(
         name=LightingPresetName.GOLDEN_HOUR,
         prompt_modifier=(
-            "warm 3800K golden hour directional sunlight, "
-            "gentle rim light, natural outdoor glow"
+            "warm 3800K golden hour directional sunlight, gentle rim light, natural outdoor glow"
         ),
         color_temperature_k=3800,
         intensity=1.15,
@@ -57,8 +56,7 @@ LIGHTING_PRESETS: dict[LightingPresetName, LightingPresetConfig] = {
     LightingPresetName.EDITORIAL_CHIAROSCURO: LightingPresetConfig(
         name=LightingPresetName.EDITORIAL_CHIAROSCURO,
         prompt_modifier=(
-            "editorial chiaroscuro key light, sculpted shadows, "
-            "crisp high-fashion studio contrast"
+            "editorial chiaroscuro key light, sculpted shadows, crisp high-fashion studio contrast"
         ),
         color_temperature_k=5000,
         intensity=1.25,
@@ -68,8 +66,7 @@ LIGHTING_PRESETS: dict[LightingPresetName, LightingPresetConfig] = {
     LightingPresetName.OVERCAST_STREET: LightingPresetConfig(
         name=LightingPresetName.OVERCAST_STREET,
         prompt_modifier=(
-            "cool diffused 6500K overcast street daylight, "
-            "even shadowless garment illumination"
+            "cool diffused 6500K overcast street daylight, even shadowless garment illumination"
         ),
         color_temperature_k=6500,
         intensity=0.95,

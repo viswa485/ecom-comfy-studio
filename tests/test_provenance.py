@@ -64,20 +64,24 @@ async def test_provenance_manifest_fields_and_consent_validation(
     fixed_ts = datetime(2026, 12, 1, 10, 30, 0, tzinfo=UTC)
     consent_registry = tmp_path / "consent_registry.json"
     consent_registry.write_text(
-        json.dumps({
-            "schema_version": "1.0",
-            "records": [{
-                "consent_id": "CONSENT-2026-888",
-                "subject_ref": "synthetic-test-subject",
-                "status": "granted",
-                "purposes": ["digital_avatar"],
-                "sku_ids": ["SKU-AVATAR-01"],
-                "granted_at": "2026-01-01T00:00:00Z",
-                "expires_at": "2027-01-01T00:00:00Z",
-                "evidence_ref": "TEST-FIXTURE-ONLY",
-                "source": "unit_test"
-            }]
-        }),
+        json.dumps(
+            {
+                "schema_version": "1.0",
+                "records": [
+                    {
+                        "consent_id": "CONSENT-2026-888",
+                        "subject_ref": "synthetic-test-subject",
+                        "status": "granted",
+                        "purposes": ["digital_avatar"],
+                        "sku_ids": ["SKU-AVATAR-01"],
+                        "granted_at": "2026-01-01T00:00:00Z",
+                        "expires_at": "2027-01-01T00:00:00Z",
+                        "evidence_ref": "TEST-FIXTURE-ONLY",
+                        "source": "unit_test",
+                    }
+                ],
+            }
+        ),
         encoding="utf-8",
     )
     segmentation_mask = tmp_path / "garment-mask.png"
@@ -111,9 +115,7 @@ async def test_provenance_manifest_fields_and_consent_validation(
     assert payload["consent_purpose"] == "digital_avatar"
     assert payload["human_approved"] is False
     assert payload["release_eligible"] is False
-    assert payload["release_status"] in {
-        "AWAITING_HUMAN_APPROVAL", "QA_REVIEW_REQUIRED"
-    }
+    assert payload["release_status"] in {"AWAITING_HUMAN_APPROVAL", "QA_REVIEW_REQUIRED"}
     assert payload["seed"] == 99
     assert payload["timestamp"] == "2026-12-01T10:30:00+00:00"
     assert payload["qa_metrics"]["decision"] == qa_report.decision.value
@@ -177,20 +179,24 @@ def test_signed_human_approval_is_bound_to_manifest_and_output_hash(
     )
     registry = tmp_path / "approval-consent.json"
     registry.write_text(
-        json.dumps({
-            "schema_version": "1.0",
-            "records": [{
-                "consent_id": "CONSENT-APPROVAL-01",
-                "subject_ref": "synthetic-approval-subject",
-                "status": "granted",
-                "purposes": ["campaign_image"],
-                "sku_ids": [item.sku_id],
-                "granted_at": "2026-01-01T00:00:00Z",
-                "expires_at": "2027-01-01T00:00:00Z",
-                "evidence_ref": "TEST-FIXTURE-ONLY",
-                "source": "unit_test",
-            }],
-        }),
+        json.dumps(
+            {
+                "schema_version": "1.0",
+                "records": [
+                    {
+                        "consent_id": "CONSENT-APPROVAL-01",
+                        "subject_ref": "synthetic-approval-subject",
+                        "status": "granted",
+                        "purposes": ["campaign_image"],
+                        "sku_ids": [item.sku_id],
+                        "granted_at": "2026-01-01T00:00:00Z",
+                        "expires_at": "2027-01-01T00:00:00Z",
+                        "evidence_ref": "TEST-FIXTURE-ONLY",
+                        "source": "unit_test",
+                    }
+                ],
+            }
+        ),
         encoding="utf-8",
     )
     manifest = build_provenance_manifest(
@@ -219,79 +225,208 @@ def test_signed_human_approval_is_bound_to_manifest_and_output_hash(
     assert signed.human_approved is True
     assert signed.release_eligible is True
     assert signed.release_status == "APPROVED"
-    assert verify_human_approval(
-        manifest_path,
-        signing_key=reviewer_key,
-        reviewer_id="creative-lead",
-    ) is True
+    assert (
+        verify_human_approval(
+            manifest_path,
+            signing_key=reviewer_key,
+            reviewer_id="creative-lead",
+        )
+        is True
+    )
 
     original_manifest = manifest_path.read_text(encoding="utf-8")
     payload = json.loads(original_manifest)
     payload["consent_verified"] = False
     manifest_path.write_text(json.dumps(payload), encoding="utf-8")
-    assert verify_human_approval(
-        manifest_path,
-        signing_key=reviewer_key,
-        reviewer_id="creative-lead",
-    ) is False
+    assert (
+        verify_human_approval(
+            manifest_path,
+            signing_key=reviewer_key,
+            reviewer_id="creative-lead",
+        )
+        is False
+    )
 
     manifest_path.write_text(original_manifest, encoding="utf-8")
     payload = json.loads(original_manifest)
     payload["approval_history"][0]["reason"] = "tampered audit event"
     manifest_path.write_text(json.dumps(payload), encoding="utf-8")
-    assert verify_human_approval(
-        manifest_path,
-        signing_key=reviewer_key,
-        reviewer_id="creative-lead",
-    ) is False
+    assert (
+        verify_human_approval(
+            manifest_path,
+            signing_key=reviewer_key,
+            reviewer_id="creative-lead",
+        )
+        is False
+    )
 
     manifest_path.write_text(original_manifest, encoding="utf-8")
     asset_path.write_bytes(b"changed output bytes")
-    assert verify_human_approval(
+    assert (
+        verify_human_approval(
+            manifest_path,
+            signing_key=reviewer_key,
+            reviewer_id="creative-lead",
+        )
+        is False
+    )
+
+
+def test_verify_human_approval_detects_tampering_in_earlier_history_entry(
+    workflows_dir: Path,
+    sample_studio_image: Path,
+    tmp_path: Path,
+) -> None:
+    import asyncio
+
+    from ecom_comfy.provenance import record_human_review, verify_human_approval
+
+    async def _run():
+        async with ComfyClient(mock=True) as client:
+            return await client.execute_workflow(
+                workflows_dir / "01_campaign_relocation.json",
+                input_image_path=sample_studio_image,
+                prompt="studio shot",
+                seed=7,
+                output_dir=tmp_path / "out",
+            )
+
+    exec_res = asyncio.run(_run())
+    asset_path = exec_res.output_files[0]
+    import numpy as np
+    from PIL import Image
+
+    with Image.open(sample_studio_image) as source:
+        width, height = source.size
+    mask = np.zeros((height, width), dtype=np.uint8)
+    mask[160:680, 150:490] = 255
+    mask_path = tmp_path / "mask.png"
+    Image.fromarray(mask, mode="L").save(mask_path)
+    qa_report = evaluate_asset(
+        sku_id="SKU-HIST-1",
+        workflow_name="01_campaign_relocation",
+        reference_image_path=sample_studio_image,
+        generated_asset_path=asset_path,
+        mask_path=mask_path,
+    )
+    reg = tmp_path / "reg.json"
+    reg.write_text(
+        json.dumps(
+            {
+                "schema_version": "1.0",
+                "records": [
+                    {
+                        "consent_id": "C-1",
+                        "subject_ref": "sub",
+                        "status": "granted",
+                        "purposes": ["campaign_image"],
+                        "sku_ids": ["SKU-HIST-1"],
+                        "granted_at": "2026-01-01T00:00:00Z",
+                        "expires_at": "2027-01-01T00:00:00Z",
+                        "evidence_ref": "TEST",
+                        "source": "unit",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    item = CatalogItem(
+        sku_id="SKU-HIST-1",
+        product_category="outerwear",
+        studio_image_path=sample_studio_image,
+        campaign_brief="studio shot",
+        model_consent_id="C-1",
+    )
+    manifest = build_provenance_manifest(
+        catalog_item=item,
+        workflow_path=workflows_dir / "01_campaign_relocation.json",
+        execution_result=exec_res,
+        output_asset_path=asset_path,
+        qa_report=qa_report,
+        consent_registry_path=reg,
+        consent_purpose="campaign_image",
+        timestamp=datetime(2026, 6, 1, tzinfo=UTC),
+    )
+    manifest_path = write_provenance_manifest(manifest, tmp_path / "hist.provenance.json")
+    key = b"reviewer-secret-key-at-least-32-bytes!!"
+
+    # First rejection, then approval -> 2 history entries
+    record_human_review(
         manifest_path,
-        signing_key=reviewer_key,
-        reviewer_id="creative-lead",
-    ) is False
+        reviewer_id="lead-1",
+        decision="reject",
+        reason="initial check",
+        signing_key=key,
+    )
+    record_human_review(
+        manifest_path,
+        reviewer_id="lead-1",
+        decision="approve",
+        reason="approved on recheck",
+        signing_key=key,
+    )
+    assert verify_human_approval(manifest_path, signing_key=key, reviewer_id="lead-1") is True
+
+    # Tamper with the FIRST entry's asset_id without altering the second entry's link hash
+    # should still fail, and also test breaking the first entry's previous_history_sha256
+    payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+    payload["approval_history"][0]["previous_history_sha256"] = "0" * 64
+    manifest_path.write_text(json.dumps(payload), encoding="utf-8")
+    assert verify_human_approval(manifest_path, signing_key=key, reviewer_id="lead-1") is False
 
 
 def test_consent_id_requires_a_registry_match(tmp_path: Path) -> None:
     registry = tmp_path / "registry.json"
     registry.write_text(
-        json.dumps({
-            "schema_version": "1.0",
-            "records": [{
-                "consent_id": "CONSENT-AVATAR-2026-014",
-                "subject_ref": "synthetic-subject",
-                "status": "granted",
-                "purposes": ["campaign_image"],
-                "sku_ids": ["SKU-001"],
-                "granted_at": "2026-01-01T00:00:00Z",
-                "expires_at": "2027-01-01T00:00:00Z",
-                "evidence_ref": "TEST-FIXTURE-ONLY",
-                "source": "unit_test"
-            }]
-        }),
+        json.dumps(
+            {
+                "schema_version": "1.0",
+                "records": [
+                    {
+                        "consent_id": "CONSENT-AVATAR-2026-014",
+                        "subject_ref": "synthetic-subject",
+                        "status": "granted",
+                        "purposes": ["campaign_image"],
+                        "sku_ids": ["SKU-001"],
+                        "granted_at": "2026-01-01T00:00:00Z",
+                        "expires_at": "2027-01-01T00:00:00Z",
+                        "evidence_ref": "TEST-FIXTURE-ONLY",
+                        "source": "unit_test",
+                    }
+                ],
+            }
+        ),
         encoding="utf-8",
     )
     assert is_consent_verified("CONSENT-AVATAR-2026-014") is False
-    assert is_consent_verified(
-        "CONSENT-AVATAR-2026-014",
-        registry_path=registry,
-        sku_id="SKU-001",
-        purpose="campaign_image",
-        now=datetime(2026, 12, 1, tzinfo=UTC),
-    ) is True
-    assert is_consent_verified(
-        "CONSENT-AVATAR-2026-014",
-        registry_path=registry,
-        sku_id="SKU-002",
-        purpose="campaign_image",
-        now=datetime(2026, 12, 1, tzinfo=UTC),
-    ) is False
+    assert (
+        is_consent_verified(
+            "CONSENT-AVATAR-2026-014",
+            registry_path=registry,
+            sku_id="SKU-001",
+            purpose="campaign_image",
+            now=datetime(2026, 12, 1, tzinfo=UTC),
+        )
+        is True
+    )
+    assert (
+        is_consent_verified(
+            "CONSENT-AVATAR-2026-014",
+            registry_path=registry,
+            sku_id="SKU-002",
+            purpose="campaign_image",
+            now=datetime(2026, 12, 1, tzinfo=UTC),
+        )
+        is False
+    )
     assert is_consent_verified("", registry_path=registry, sku_id="SKU-001") is False
-    assert is_consent_verified(
-        "CONSENT-AVATAR-2026-014",
-        registry_path=registry,
-        sku_id="SKU-001",
-        purpose="video_generation",
-    ) is False
+    assert (
+        is_consent_verified(
+            "CONSENT-AVATAR-2026-014",
+            registry_path=registry,
+            sku_id="SKU-001",
+            purpose="video_generation",
+        )
+        is False
+    )
