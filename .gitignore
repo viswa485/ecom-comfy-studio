@@ -1,0 +1,27 @@
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+
+# Packaging / builds
+build/
+dist/
+*.egg-info/
+
+# Generated batch outputs and local artifacts
+outputs/
+*.qa.json
+*.provenance.json
+
+# OS / editor noise
+.DS_Store
+.idea/
+.vscode/
